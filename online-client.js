@@ -44,6 +44,15 @@
     .club-landing .club-banner{justify-content:center;text-align:left}
     .club-chat{margin-top:12px}
     @media(max-width:620px){.club-shell{padding:12px}.club-columns{grid-template-columns:1fr}.club-invite{flex-wrap:wrap}.club-banner{padding:14px}.club-crest{flex-basis:58px;height:58px;font-size:30px}}
+    .friends-card{width:min(600px,96vw)}
+    .friends-card h2{margin-bottom:4px}
+    .friend-code{display:flex;align-items:center;justify-content:center;gap:12px;margin:12px 0;padding:14px;background:#0a1a39;border:2px solid #31527f;border-radius:12px}
+    .friend-code strong{color:#ffdf3a;font-size:26px;letter-spacing:3px}
+    .friends-form{display:flex;gap:8px;margin:12px auto;max-width:460px}
+    .friends-form input{flex:1;min-width:0;margin:0}
+    .friend-list{display:grid;gap:8px;max-height:300px;overflow:auto;text-align:left}
+    .friend-row{display:flex;align-items:center;gap:10px;padding:12px;background:#10203f;border:2px solid #08132b;border-radius:10px}
+    .friend-row span:last-child{margin-left:auto;color:#a8c6e8;font:12px Arial,sans-serif}
     .online-card h2{font-size:38px;margin-bottom:12px}
     .online-card p{margin:8px 0;color:#d4e8ff}
     .online-card input,.online-card button{font:inherit;color:#fff;border:4px solid #08132b;border-radius:10px;padding:12px;background:#17325f}
@@ -96,6 +105,20 @@
   </div>`;
   document.body.append(clubOverlay);
   let clubMessages = [];
+  const friendsOverlay = document.createElement('section');
+  friendsOverlay.className = 'online-pop';
+  friendsOverlay.hidden = true;
+  friendsOverlay.innerHTML = `<div class="online-card friends-card">
+    <h2>Friends</h2>
+    <p>Share your code or enter a friend's code to add them.</p>
+    <div class="friend-code"><span>Your code</span><strong id="online-friend-code">--------</strong><button id="online-copy-friend-code" type="button">Copy</button></div>
+    <form id="online-friend-form" class="friends-form"><input name="code" maxlength="8" placeholder="8-character code" required><button>Add friend</button></form>
+    <div class="online-error" id="online-friends-error" role="status"></div>
+    <div id="online-friend-list" class="friend-list"></div>
+    <button class="secondary" data-close-online>Close</button>
+  </div>`;
+  document.body.append(friendsOverlay);
+  let friendsPoll = null;
   const clubNav = document.querySelector('[data-nav="Band"]');
   if (clubNav?.lastChild?.nodeType === Node.TEXT_NODE) clubNav.lastChild.textContent = 'Club';
 
@@ -286,6 +309,73 @@
     queueBanner.hidden = true;
     clearInterval(queueTimeout);
   }
+
+  async function showFriends() {
+    if (!user) {
+      showAuth('login');
+      return;
+    }
+    friendsOverlay.hidden = false;
+    document.getElementById('online-friends-error').textContent = '';
+    await renderFriends();
+    clearInterval(friendsPoll);
+    friendsPoll = setInterval(() => {
+      if (!friendsOverlay.hidden) renderFriends();
+    }, 20_000);
+  }
+
+  async function renderFriends() {
+    try {
+      const { friendCode, friends } = await request('/api/friends');
+      document.getElementById('online-friend-code').textContent = friendCode;
+      const list = document.getElementById('online-friend-list');
+      list.replaceChildren();
+      if (!friends.length) {
+        const empty = document.createElement('p');
+        empty.textContent = 'No friends yet — share your code to get started.';
+        list.append(empty);
+      }
+      for (const friend of friends) {
+        const row = document.createElement('div');
+        row.className = 'friend-row';
+        const dot = document.createElement('span');
+        dot.className = `club-dot${friend.online ? ' online' : ''}`;
+        const nickname = document.createElement('strong');
+        nickname.textContent = friend.nickname;
+        const presence = document.createElement('span');
+        presence.textContent = friend.online ? 'ONLINE' : 'OFFLINE';
+        row.append(dot, nickname, presence);
+        list.append(row);
+      }
+    } catch (error) {
+      document.getElementById('online-friends-error').textContent = error.message;
+    }
+  }
+
+  document.getElementById('online-friend-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const error = document.getElementById('online-friends-error');
+    error.textContent = '';
+    try {
+      const code = new FormData(form).get('code').toString().trim().toUpperCase();
+      await request('/api/friends', { method: 'POST', body: JSON.stringify({ code }) });
+      form.reset();
+      say('Friend added');
+      await renderFriends();
+    } catch (failure) {
+      error.textContent = failure.message;
+    }
+  });
+  document.getElementById('online-copy-friend-code').addEventListener('click', async () => {
+    const code = document.getElementById('online-friend-code').textContent;
+    try {
+      await navigator.clipboard.writeText(code);
+      say('Friend code copied');
+    } catch {
+      say(`Your friend code: ${code}`);
+    }
+  });
 
   async function showClub() {
     if (!user) {
@@ -510,7 +600,9 @@
     if (event.target.closest('[data-close-online]')) {
       authOverlay.hidden = true;
       clubOverlay.hidden = true;
+      friendsOverlay.hidden = true;
       clearInterval(clubPoll);
+      clearInterval(friendsPoll);
     }
   });
   document.addEventListener('online:club-chat', event => addClubMessage(event.detail));
@@ -525,6 +617,10 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       showClub();
+    } else if (button.dataset.nav === 'Friends') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      showFriends();
     } else if (button.classList.contains('play')) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -560,6 +656,7 @@
     get currentClub() { return currentClub; },
     showAuth,
     showClub,
+    showFriends,
     queue: startQueue,
     saveProgress,
     sendState,

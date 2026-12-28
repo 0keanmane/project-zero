@@ -28,9 +28,12 @@ CREATE TABLE IF NOT EXISTS players (
   nickname TEXT NOT NULL,
   nickname_key TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
+  friend_code TEXT UNIQUE,
   progress JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE players ADD COLUMN IF NOT EXISTS friend_code TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS players_friend_code_idx ON players(friend_code);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   player_id BIGINT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -51,6 +54,13 @@ CREATE TABLE IF NOT EXISTS club_members (
   PRIMARY KEY (club_id, player_id)
 );
 CREATE INDEX IF NOT EXISTS club_members_player_id_idx ON club_members(player_id);
+CREATE TABLE IF NOT EXISTS friendships (
+  player_id BIGINT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  friend_id BIGINT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (player_id < friend_id),
+  PRIMARY KEY (player_id, friend_id)
+);
 `;
 
 function apiError(status, message) {
@@ -67,10 +77,10 @@ function cleanProgress(value) {
   }
   const result = {};
   const boundedInteger = (v, max) => Number.isSafeInteger(v) && v >= 0 ? Math.min(v, max) : 0;
-  for (const key of ['tr', 'coins', 'gems', 'xp', 'tokens']) {
+  for (const key of ['tr', 'coins', 'gems', 'xp', 'tokens', 'pp']) {
     result[key] = boundedInteger(value[key], 1_000_000_000);
   }
-  for (const key of ['tb', 'claimed', 'own', 'got']) {
+  for (const key of ['tb', 'claimed', 'own', 'got', 'levels']) {
     const source = value[key];
     if (!source || typeof source !== 'object' || Array.isArray(source)) {
       result[key] = {};
@@ -79,19 +89,25 @@ function cleanProgress(value) {
     result[key] = Object.fromEntries(
       Object.entries(source).slice(0, 100).map(([name, v]) => [
         cleanText(name, 32),
-        key === 'tb' ? boundedInteger(v, 1_000_000) : Boolean(v)
+        key === 'tb' ? boundedInteger(v, 1_000_000)
+          : key === 'levels' ? Math.min(10, Math.max(1, boundedInteger(v, 10)))
+            : Boolean(v)
       ]).filter(([name]) => name)
     );
   }
+  result.tr = Math.max(result.tr, Object.values(result.tb).reduce((total, trophies) => total + trophies, 0));
   return result;
 }
 
 function safeUser(row, club = null) {
+  const progress = row.progress || {};
+  const trophies = Object.values(progress.tb || {}).reduce((total, value) =>
+    total + (Number.isSafeInteger(value) && value > 0 ? value : 0), 0);
   return {
     id: String(row.id),
     email: row.email,
     nickname: row.nickname,
-    progress: row.progress || {},
+    progress: { ...progress, tr: Math.max(Number.isSafeInteger(progress.tr) ? progress.tr : 0, trophies) },
     club
   };
 }
@@ -181,6 +197,31 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
         inviteCode: row.club_code
       } : null)
     };
+  }
+
+  async function ensureFriendCode(row) {
+    if (row.friend_code) return row.friend_code;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const code = randomBytes(4).toString('hex').toUpperCase();
+      try {
+        const { rows } = await pool.query(
+          'UPDATE players SET friend_code = $1 WHERE id = $2 AND friend_code IS NULL RETURNING friend_code',
+          [code, row.id]
+        );
+        if (rows[0]) {
+          row.friend_code = rows[0].friend_code;
+          return row.friend_code;
+        }
+        const existing = await pool.query('SELECT friend_code FROM players WHERE id = $1', [row.id]);
+        if (existing.rows[0]?.friend_code) {
+          row.friend_code = existing.rows[0].friend_code;
+          return row.friend_code;
+        }
+      } catch (error) {
+        if (error.code !== '23505') throw error;
+      }
+    }
+    throw new Error('Could not generate a unique friend code');
   }
 
   async function issueSession(playerId) {
@@ -336,6 +377,42 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
         [JSON.stringify(progress), row.id]
       );
       return sendJson(res, 200, { progress: result.rows[0].progress });
+    }
+    if (req.method === 'GET' && path === '/api/friends') {
+      const friendCode = await ensureFriendCode(row);
+      const { rows } = await pool.query(
+        `SELECT p.id, p.nickname, p.friend_code
+         FROM friendships f
+         JOIN players p ON p.id = CASE WHEN f.player_id = $1 THEN f.friend_id ELSE f.player_id END
+         WHERE f.player_id = $1 OR f.friend_id = $1
+         ORDER BY p.nickname`,
+        [row.id]
+      );
+      return sendJson(res, 200, {
+        friendCode,
+        friends: rows.map(friend => ({
+          id: String(friend.id),
+          nickname: friend.nickname,
+          online: playerIsConnected(friend.id)
+        }))
+      });
+    }
+    if (req.method === 'POST' && path === '/api/friends') {
+      if (isRateLimited(`friend-add:${row.id}`, 20, 60_000)) {
+        throw apiError(429, 'Too many friend attempts; try again later');
+      }
+      const code = cleanText((await readJson(req)).code, 8).toUpperCase();
+      if (!/^[A-F0-9]{8}$/.test(code)) throw apiError(400, 'Enter an 8-character friend code');
+      const { rows } = await pool.query('SELECT id FROM players WHERE friend_code = $1', [code]);
+      if (!rows[0]) throw apiError(404, 'Friend code not found');
+      if (String(rows[0].id) === String(row.id)) throw apiError(400, 'That is your own friend code');
+      await pool.query(
+        `INSERT INTO friendships(player_id, friend_id)
+         VALUES(LEAST($1::bigint, $2::bigint), GREATEST($1::bigint, $2::bigint))
+         ON CONFLICT DO NOTHING`,
+        [row.id, rows[0].id]
+      );
+      return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'GET' && path === '/api/club') {
       if (!user.club) return sendJson(res, 200, { club: null });
@@ -539,13 +616,20 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
         const state = message.state || {};
         const x = Number(state.x), y = Number(state.y), hp = Number(state.hp);
         if (![x, y, hp].every(Number.isFinite)) return;
+        const member = match.players.find(player => String(player.id) === String(user.id));
+        const baseHealth = { Rusty: 5200, Dotty: 3600, Blaze: 4400, Aegis: 6800, Mistral: 4000 }[member?.brawler] || 5200;
+        const level = Math.max(1, Math.min(10, Math.floor(Number(state.level) || 1)));
+        const cubes = Math.max(0, Math.min(100, Number(state.cubes) || 0));
+        const max = Math.min(100_000, baseHealth * (1 + (level - 1) * 0.05) + 400 * cubes);
         const safeState = {
           userId: String(user.id),
           x: Math.max(20, Math.min(2540, x)),
           y: Math.max(20, Math.min(2540, y)),
-          hp: Math.max(0, Math.min(100_000, hp)),
+          hp: Math.max(0, Math.min(max, hp)),
+          max,
+          level,
           ammo: Math.max(0, Math.min(3, Number(state.ammo) || 0)),
-          cubes: Math.max(0, Math.min(100, Number(state.cubes) || 0)),
+          cubes,
           sup: Math.max(0, Math.min(1, Number(state.sup) || 0)),
           face: Number(state.face) < 0 ? -1 : 1,
           ang: Number.isFinite(Number(state.ang)) ? Number(state.ang) : 0

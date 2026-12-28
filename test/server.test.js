@@ -15,6 +15,7 @@ class MemoryPool {
     this.players = [];
     this.sessions = new Map();
     this.clubs = [];
+    this.friendships = [];
     this.members = new Map();
     this.nextPlayerId = 1;
     this.nextClubId = 1;
@@ -27,6 +28,7 @@ class MemoryPool {
   async query(sql, values = []) {
     const statement = sql.replace(/\s+/g, ' ').trim();
     if (statement.startsWith('CREATE TABLE') || statement.startsWith('CREATE INDEX') ||
+        statement.startsWith('ALTER TABLE') ||
         statement === 'SELECT 1' || ['BEGIN', 'COMMIT', 'ROLLBACK'].includes(statement)) {
       return { rows: [] };
     }
@@ -35,7 +37,7 @@ class MemoryPool {
       if (this.players.some(player => player.email === email || player.nickname_key === nickname_key)) {
         throw Object.assign(new Error('duplicate key'), { code: '23505' });
       }
-      const row = { id: this.nextPlayerId++, email, nickname, nickname_key, password_hash, progress: {} };
+      const row = { id: this.nextPlayerId++, email, nickname, nickname_key, password_hash, friend_code: null, progress: {} };
       this.players.push(row);
       return { rows: [row] };
     }
@@ -67,6 +69,38 @@ class MemoryPool {
       const player = this.players.find(entry => entry.id === id);
       Object.assign(player, { nickname, nickname_key: nicknameKey });
       return { rows: [player] };
+    }
+    if (statement.startsWith('UPDATE players SET friend_code')) {
+      const [friendCode, id] = values;
+      const player = this.players.find(entry => entry.id === id);
+      if (this.players.some(entry => entry.friend_code === friendCode)) {
+        throw Object.assign(new Error('duplicate key'), { code: '23505' });
+      }
+      if (!player.friend_code) player.friend_code = friendCode;
+      return { rows: player.friend_code === friendCode ? [{ friend_code: player.friend_code }] : [] };
+    }
+    if (statement.startsWith('SELECT friend_code FROM players WHERE id')) {
+      const player = this.players.find(entry => entry.id === values[0]);
+      return { rows: player ? [{ friend_code: player.friend_code }] : [] };
+    }
+    if (statement.startsWith('SELECT id FROM players WHERE friend_code')) {
+      const player = this.players.find(entry => entry.friend_code === values[0]);
+      return { rows: player ? [{ id: player.id }] : [] };
+    }
+    if (statement.startsWith('SELECT p.id, p.nickname, p.friend_code FROM friendships')) {
+      const playerId = Number(values[0]);
+      const friends = this.friendships
+        .filter(([first, second]) => first === playerId || second === playerId)
+        .map(([first, second]) => this.players.find(player => player.id === (first === playerId ? second : first)))
+        .sort((a, b) => a.nickname.localeCompare(b.nickname));
+      return { rows: friends.map(({ id, nickname, friend_code }) => ({ id, nickname, friend_code })) };
+    }
+    if (statement.startsWith('INSERT INTO friendships')) {
+      const [left, right] = values.map(Number).sort((a, b) => a - b);
+      if (!this.friendships.some(([first, second]) => first === left && second === right)) {
+        this.friendships.push([left, right]);
+      }
+      return { rows: [] };
     }
     if (statement.startsWith('UPDATE players SET progress')) {
       const [progress, id] = values;
@@ -133,10 +167,12 @@ test('progress sanitizing accepts bounded game state only', () => {
     own: { Dotty: true },
     extra: 'ignored'
   });
-  assert.equal(progress.tr, 20);
+  assert.equal(progress.tr, 45);
   assert.equal(progress.coins, 0);
   assert.equal(progress.gems, 1_000_000_000);
   assert.deepEqual(progress.tb, { Rusty: 45, bad: 0 });
+  assert.equal(progress.pp, 0);
+  assert.deepEqual(progress.levels, {});
   assert.deepEqual(progress.own, { Dotty: true });
   assert.equal('extra' in progress, false);
   assert.throws(() => cleanProgress(null), { status: 400 });
@@ -198,12 +234,31 @@ test('accounts, persistent profile/progress, clubs, and 30-second matchmaking wo
   response = await fetch(`${base}/api/progress`, {
     method: 'PUT',
     headers: auth,
-    body: JSON.stringify({ progress: { tr: 12, xp: 38, tb: { Rusty: 12 } } })
+    body: JSON.stringify({ progress: { tr: 12, xp: 38, pp: 73, levels: { Rusty: 4 }, tb: { Rusty: 12 } } })
   });
   assert.deepEqual((await response.json()).progress, {
-    tr: 12, coins: 0, gems: 0, xp: 38, tokens: 0,
-    tb: { Rusty: 12 }, claimed: {}, own: {}, got: {}
+    tr: 12, coins: 0, gems: 0, xp: 38, tokens: 0, pp: 73,
+    tb: { Rusty: 12 }, claimed: {}, own: {}, got: {}, levels: { Rusty: 4 }
   });
+
+  const firstFriends = await fetch(`${base}/api/friends`, { headers: auth }).then(result => result.json());
+  const secondFriends = await fetch(`${base}/api/friends`, {
+    headers: { authorization: `Bearer ${second.token}` }
+  }).then(result => result.json());
+  assert.match(firstFriends.friendCode, /^[A-F0-9]{8}$/);
+  response = await fetch(`${base}/api/friends`, {
+    method: 'POST',
+    headers: auth,
+    body: JSON.stringify({ code: secondFriends.friendCode })
+  });
+  assert.equal(response.status, 200);
+  await fetch(`${base}/api/friends`, {
+    method: 'POST',
+    headers: auth,
+    body: JSON.stringify({ code: secondFriends.friendCode })
+  });
+  const updatedFriends = await fetch(`${base}/api/friends`, { headers: auth }).then(result => result.json());
+  assert.deepEqual(updatedFriends.friends.map(friend => friend.nickname), ['Player Two']);
 
   response = await fetch(`${base}/api/clubs`, {
     method: 'POST',
@@ -264,7 +319,10 @@ test('accounts, persistent profile/progress, clubs, and 30-second matchmaking wo
   const remoteState = waitFor(secondSocket, 'player_state');
   firstSocket.send(JSON.stringify({
     type: 'player_state',
-    state: { x: 900, y: 1200, hp: 3000, ammo: 2, cubes: 1, sup: 0.4, face: -1, ang: 1 }
+    state: { x: 900, y: 1200, hp: 3000, ammo: 2, cubes: 1, sup: 0.4, face: -1, ang: 1, level: 10 }
   }));
-  assert.equal((await remoteState).state.x, 900);
+  const syncedState = await remoteState;
+  assert.equal(syncedState.state.x, 900);
+  assert.equal(syncedState.state.level, 10);
+  assert.equal(syncedState.state.max, 7940);
 });

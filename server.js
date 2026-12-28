@@ -318,44 +318,69 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
     }
     if (room.members.every(m => m.ready)) {
       rooms.delete(room.code);
-      createMatch(room.mode, room.members);
+      // the whole room enters matchmaking as one party, so it stays on one team
+      joinQueue(room.members.map(m => ({ id: m.id, nickname: m.nickname, brawler: m.brawler, mode: room.mode, party: room.code })));
     } else roomUpdate(room);
+  }
+
+  function joinQueue(entries) {
+    const { mode } = entries[0];
+    queue.push(...entries);
+    let timer = queueTimers.get(mode);
+    if (!timer) {
+      timer = setTimeout(() => startNextQueue(mode), queueDelayMs);
+      timer.startedAt = Date.now();
+      queueTimers.set(mode, timer);
+    }
+    const limit = MATCH_LIMITS[mode] || MAX_PLAYERS;
+    const waiting = queue.filter(item => item.mode === mode);
+    const status = {
+      type: 'queue_status',
+      players: Math.min(waiting.length, limit),
+      maxPlayers: limit,
+      seconds: Math.max(0, Math.ceil((timer.startedAt + queueDelayMs - Date.now()) / 1000))
+    };
+    for (const item of waiting) sendUser(item.id, status);
   }
 
   function startNextQueue(mode) {
     queueTimers.delete(mode);
     if (!queue.some(item => item.mode === mode)) return;
     const limit = MATCH_LIMITS[mode] || MAX_PLAYERS;
-    const eligible = queue.filter(item => item.mode === mode).slice(0, limit);
+    const groups = new Map();
+    for (const item of queue.filter(entry => entry.mode === mode)) {
+      const key = item.party || `solo-${item.id}`;
+      groups.set(key, [...(groups.get(key) || []), item]);
+    }
+    const size = mode === 'showdown' ? limit : limit / 2;
+    const teams = Array.from({ length: limit / size }, () => []);
+    for (const group of groups.values()) teams.find(team => team.length + group.length <= size)?.push(...group);
+    const eligible = teams.flat();
+    // empty seats (null) become bots and keep each party inside its own team
+    const seats = teams.flatMap(team => Array.from({ length: size }, (_, i) => team[i] || null));
     const selected = new Set(eligible.map(item => String(item.id)));
     for (let i = queue.length - 1; i >= 0; i--) {
       if (selected.has(String(queue[i].id))) queue.splice(i, 1);
     }
-    createMatch(mode, eligible);
+    createMatch(mode, seats);
   }
 
   function createMatch(mode, eligible) {
     const limit = MATCH_LIMITS[mode] || MAX_PLAYERS;
-    const active = eligible.filter(item => playerIsConnected(item.id));
+    const active = eligible.filter(item => item && playerIsConnected(item.id));
     if (active.length) {
       const matchId = String(nextMatchId++);
-      const players = active.map((item, index) => ({
-        id: String(item.id),
-        nickname: item.nickname,
-        brawler: item.brawler,
-        slot: index,
-        bot: false
-      }));
-      while (players.length < limit) {
-        const slot = players.length;
-        players.push({
+      const players = Array.from({ length: limit }, (_, slot) => {
+        const item = eligible[slot];
+        if (active.includes(item)) return { id: String(item.id), nickname: item.nickname, brawler: item.brawler, slot, bot: false };
+        return {
           id: `bot-${matchId}-${slot}`,
           nickname: ['Max', 'Luna', 'Ziggy', 'Nova', 'Pepper', 'Rex', 'Kira', 'Bolt', 'Zed'][slot % 9],
           brawler: slot % 2 ? 'Rusty' : 'Dotty',
           slot,
           bot: true
-        });
-      }
+        };
+      });
       const match = { id: matchId, mode, players, createdAt: Date.now() };
       matches.set(matchId, match);
       for (const member of active) {
@@ -724,27 +749,19 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
         const brawler = ['Rusty', 'Dotty', 'Blaze', 'Aegis', 'Mistral', 'Volta', 'Thorn'].includes(message.brawler)
           ? message.brawler
           : 'Rusty';
-        queue.push({ id: String(user.id), nickname: user.nickname, mode, brawler });
-        let timer = queueTimers.get(mode);
-        if (!timer) {
-          timer = setTimeout(() => startNextQueue(mode), queueDelayMs);
-          timer.startedAt = Date.now();
-          queueTimers.set(mode, timer);
-        }
-        const limit = MATCH_LIMITS[mode] || MAX_PLAYERS;
-        const status = {
-          type: 'queue_status',
-          players: Math.min(queue.filter(item => item.mode === mode).length, limit),
-          maxPlayers: limit,
-          seconds: Math.max(0, Math.ceil((timer.startedAt + queueDelayMs - Date.now()) / 1000))
-        };
-        for (const item of queue.filter(item => item.mode === mode)) sendUser(item.id, status);
+        joinQueue([{ id: String(user.id), nickname: user.nickname, mode, brawler }]);
         return;
       }
       if (message.type === 'queue_cancel') {
         const index = queue.findIndex(item => String(item.id) === String(user.id));
         if (index >= 0) {
-          const [removed] = queue.splice(index, 1);
+          const removed = queue[index];
+          // cancelling takes the whole party out of the queue
+          for (let i = queue.length - 1; i >= 0; i--) {
+            if (queue[i] !== removed && (!removed.party || queue[i].party !== removed.party)) continue;
+            const [gone] = queue.splice(i, 1);
+            if (gone !== removed) sendUser(gone.id, { type: 'queue_cancelled' });
+          }
           if (!queue.some(item => item.mode === removed.mode)) {
             clearTimeout(queueTimers.get(removed.mode));
             queueTimers.delete(removed.mode);

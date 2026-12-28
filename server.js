@@ -267,7 +267,7 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
   }
 
   const rooms = new Map();
-  const MODES = ['showdown', 'brawlball', 'heist'];
+  const MODES = ['brawlball', 'heist'];
   const BRAWLERS = ['Rusty', 'Dotty', 'Blaze', 'Aegis', 'Mistral', 'Volta', 'Thorn'];
   const roomOf = id => [...rooms.values()].find(room => room.members.some(m => m.id === String(id)));
   const roomSend = (room, data) => room.members.forEach(m => sendUser(m.id, data));
@@ -295,7 +295,7 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
       if (message.type === 'room_create') {
         let code;
         do code = crypto.randomBytes(3).toString('hex').slice(0, 4).toUpperCase(); while (rooms.has(code));
-        room = { code, mode: MODES.includes(message.mode) ? message.mode : 'showdown', members: [member] };
+        room = { code, mode: MODES.includes(message.mode) ? message.mode : 'brawlball', members: [member] };
         rooms.set(code, room);
       } else {
         room = rooms.get(String(message.code || '').trim().toUpperCase());
@@ -798,6 +798,15 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
           action: message.action,
           angle: Math.max(-Math.PI, Math.min(Math.PI, message.angle))
         });
+        return;
+      }
+      if (message.type === 'match_state') {
+        // only the host (first human still in the match) may describe the shared world
+        const match = [...matches.values()].find(entry => entry.players.some(p => String(p.id) === String(user.id)));
+        const host = match?.players.find(p => !p.bot && !p.left);
+        if (String(host?.id) === String(user.id) && message.state && typeof message.state === 'object') {
+          broadcastMatch(match, user.id, { type: 'match_state', state: message.state });
+        }
         return;
       }
       if (message.type === 'match_leave') {

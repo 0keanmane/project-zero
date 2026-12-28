@@ -377,4 +377,7 @@ test('accounts, persistent profile/progress, clubs, and 30-second matchmaking wo
   firstSocket.send(JSON.stringify({ type: 'room_ready', ready: true }));
   secondSocket.send(JSON.stringify({ type: 'room_ready', ready: true }));
   assert.equal((await started).match.players.length, 6);
+  const world = waitFor(secondSocket, 'match_state');
+  firstSocket.send(JSON.stringify({ type: 'match_state', state: { l: 42 } }));
+  assert.equal((await world).state.l, 42);
 });

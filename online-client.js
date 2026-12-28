@@ -265,8 +265,8 @@
         document.getElementById('room')?.setAttribute('hidden', '');
         queueBanner.hidden = true;
         clearInterval(queueTimeout);
-        document.dispatchEvent(new CustomEvent('online:match', { detail: { ...message.match, userId: user.id } }));
-      } else if (message.type === 'player_state' || message.type === 'player_action' || message.type === 'player_left') {
+        document.dispatchEvent(new CustomEvent('online:match', { detail: { ...message.match, userId: String(user.id) } }));
+      } else if (message.type === 'player_state' || message.type === 'player_action' || message.type === 'player_left' || message.type === 'match_state') {
         document.dispatchEvent(new CustomEvent(`online:${message.type}`, { detail: message }));
       } else if (message.type === 'club_chat') {
         document.dispatchEvent(new CustomEvent('online:club-chat', { detail: message }));
@@ -303,7 +303,7 @@
     if (!user) {
       pendingQueue = {
         type: 'queue_join',
-        mode: document.getElementById('mode')?.textContent || 'showdown',
+        mode: document.getElementById('mode')?.textContent === 'heist' ? 'heist' : 'brawlball',
         brawler: window.onlineSelectedBrawler?.() || 'Rusty'
       };
       showAuth('login');
@@ -312,7 +312,7 @@
     const mode = document.getElementById('mode')?.textContent || 'showdown';
     const message = {
       type: 'queue_join',
-      mode: ['showdown', 'brawlball', 'heist'].includes(mode) ? mode : 'showdown',
+      mode: mode === 'heist' ? 'heist' : 'brawlball',
       brawler: window.onlineSelectedBrawler?.() || 'Rusty'
     };
     if (ws?.readyState === WebSocket.OPEN) {
@@ -780,6 +780,7 @@
     recordMatch,
     saveProgress,
     sendState,
+    sendMatch: state => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ type: 'match_state', state })),
     sendAction,
     leaveMatch,
     say,
@@ -799,9 +800,9 @@
 #room .slot{display:flex;flex-direction:column;align-items:center;justify-content:space-between;background:#0b2350;border:3px solid #08132b;border-radius:10px;overflow:hidden;font-size:2.4vmin}
 #room .slot img{width:100%;height:0;min-height:0;flex:1 1 0;object-fit:contain;padding:1vmin;box-sizing:border-box}#room .slot b{width:100%;text-align:center;padding:1vmin 0;background:#1688e8;font-weight:400}#room .slot b.ok{background:#1fae2b}
 #room .modes button{flex:1;background:#24375f}#room .modes button.on{background:#ffb51b}#room .modes button:disabled:not(.on){opacity:.5}
-#room .picks{flex-wrap:wrap}#room .picks button{flex:1;min-width:20%;padding:.8vmin}#room .picks button.on{background:#1fae2b}
+#room .picks{display:grid;grid-template-columns:repeat(7,1fr)}#room .picks button{display:flex;flex-direction:column;align-items:center;min-width:0;padding:.4vmin;font-size:1.9vmin;background:linear-gradient(#2c6fc4,#173d7d)}#room .picks img{width:100%;height:11vmin;object-fit:contain}#room .picks button:disabled img{filter:brightness(0) opacity(.5)}#room .picks button.on{background:#1fae2b;border-color:#ffdf3a}
 #room .go{flex:none;background:#ffb51b;font-size:6vmin}#room .log{flex:1;overflow:auto;background:#0b2350;border-radius:10px;padding:1.5vmin;overflow-wrap:anywhere}#room section+section{padding-bottom:44px}#room .quit{background:#e0281c;margin-left:auto}
-</style><section><div class="row modes"><button data-mode="showdown">showdown</button><button data-mode="brawlball">brawlball</button><button data-mode="heist">heist</button></div><div id="rhint">Only the room host can change the mode</div><div class="slots"></div><div class="row picks" aria-label="choose brawler"></div><button class="go" id="rready">I'm ready</button></section>
+</style><section><div class="row modes"><button data-mode="brawlball">brawlball</button><button data-mode="heist">heist</button></div><div id="rhint">Only the room host can change the mode</div><div class="slots"></div><div class="row picks" aria-label="choose brawler"></div><button class="go" id="rready">I'm ready</button></section>
 <section><div class="row">Room code <b id="rcode"></b><button id="rcopy">copy</button><button class="quit" id="rquit">quit</button></div>
 <div class="row" id="rjoinrow"><input id="rjoin" maxlength="4" placeholder="Friend's room code" aria-label="room code"><button id="rjoinbtn">join</button></div>
 <div class="log" aria-live="polite"></div><div class="row"><input id="rmsg" maxlength="120" placeholder="Message" aria-label="message"><button id="rsend">send</button></div></section>`;
@@ -848,7 +849,12 @@
     roomBox.querySelector('.picks').replaceChildren(...Object.keys(portraits()).map(name => {
       const button = document.createElement('button');
       const open = window.brawlerUnlocked(name);
-      button.textContent = open ? name : `🔒 ${name}`;
+      const face = new Image();
+      face.src = portraits()[name];
+      face.alt = '';
+      const label = document.createElement('span');
+      label.textContent = open ? name : `🔒 ${name}`;
+      button.append(face, label);
       button.disabled = !open;
       button.className = name === mine ? 'on' : '';
       button.onclick = () => {

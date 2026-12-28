@@ -630,7 +630,9 @@ async function main() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required; configure PostgreSQL before starting the server');
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
-    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: true } : undefined,
+    ssl: process.env.NODE_ENV === 'production'
+      ? { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false' }
+      : undefined,
     max: 10
   });
   const app = createApplication({ pool });

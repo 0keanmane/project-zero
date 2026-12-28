@@ -1,0 +1,508 @@
+(() => {
+  const TOKEN_KEY = 'project-zero-session';
+  const apiBase = (window.ONLINE_API_URL || '').replace(/\/+$/, '');
+  const endpoint = path => `${apiBase}${path}`;
+  let token = localStorage.getItem(TOKEN_KEY) || '';
+  let user = null;
+  let ws = null;
+  let reconnectTimer = null;
+  let pendingQueue = null;
+  let queueTimeout = null;
+  let saveTimeout = null;
+  let authMode = 'login';
+  let currentClub = null;
+  let queueStartedAt = 0;
+  let clubPoll = null;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    .online-pop{position:fixed;inset:0;z-index:80;display:grid;place-items:center;background:#000b;padding:20px;color:#fff;font:20px 'Lilita One','Arial Black',sans-serif}
+    .online-pop[hidden]{display:none}
+    .online-card{width:min(560px,96vw);max-height:90vh;overflow:auto;background:linear-gradient(#226ab4,#122951);border:5px solid #08132b;border-radius:20px;padding:24px;box-shadow:0 12px #0008;text-align:center}
+    .online-card h2{font-size:38px;margin-bottom:12px}
+    .online-card p{margin:8px 0;color:#d4e8ff}
+    .online-card input,.online-card button{font:inherit;color:#fff;border:4px solid #08132b;border-radius:10px;padding:12px;background:#17325f}
+    .online-card input{width:100%;margin:7px 0;text-align:left;background:#fff;color:#10203f}
+    .online-card button{cursor:pointer;background:#1688e8;margin:6px}
+    .online-card button.secondary{background:#324567}
+    .online-card button.danger{background:#b33148}
+    .online-card form{margin:12px auto;max-width:420px}
+    .online-error{min-height:26px;color:#ffb4b4}
+    .online-roster{max-height:180px;overflow:auto;background:#10203f;border:3px solid #08132b;border-radius:10px;padding:8px;text-align:left}
+    .online-roster div{padding:5px}
+    .online-chat{height:140px;overflow:auto;background:#10203f;border:3px solid #08132b;border-radius:10px;padding:8px;text-align:left}
+    .online-chat p{margin:3px 0;overflow-wrap:anywhere}
+    .online-chat-form{display:flex;gap:6px;margin-top:8px}
+    .online-chat-form input{flex:1;min-width:0}
+    #online-queue{position:fixed;z-index:85;left:50%;top:18px;translate:-50% 0;background:#08132b;border:4px solid #1688e8;border-radius:14px;padding:12px 20px;text-align:center;color:#fff;font:22px 'Lilita One','Arial Black',sans-serif;min-width:300px}
+    #online-queue[hidden]{display:none}
+    #online-queue button{font:inherit;background:#b33148;color:#fff;border:3px solid #08132b;border-radius:8px;padding:4px 14px;margin-left:10px;cursor:pointer}
+    #online-status{position:fixed;z-index:60;right:14px;bottom:12px;padding:7px 12px;border-radius:8px;background:#08132b;color:#b8d5fa;font:14px Arial,sans-serif;pointer-events:none}
+    #online-toast{position:fixed;z-index:95;left:50%;bottom:28px;translate:-50% 0;background:#08132b;color:#fff;border:3px solid #ffc61a;border-radius:12px;padding:12px 20px;font:18px Arial,sans-serif}
+    #online-toast[hidden]{display:none}
+  `;
+  document.head.append(style);
+
+  const authOverlay = document.createElement('section');
+  authOverlay.className = 'online-pop';
+  authOverlay.hidden = true;
+  authOverlay.innerHTML = `<div class="online-card">
+    <h2 id="online-auth-title">Online account</h2>
+    <p id="online-auth-hint">Create an account to save your progress and play online.</p>
+    <form id="online-auth-form">
+      <input id="online-email" type="email" autocomplete="email" placeholder="Email" maxlength="254" required>
+      <input id="online-nickname" autocomplete="nickname" placeholder="Nickname" maxlength="20" required>
+      <input id="online-password" type="password" autocomplete="current-password" placeholder="Password (at least 10 characters)" minlength="10" maxlength="128" required>
+      <button id="online-auth-submit" type="submit">Sign in</button>
+    </form>
+    <div class="online-error" id="online-auth-error" role="status"></div>
+    <button class="secondary" id="online-auth-switch">Create account</button>
+    <button class="secondary" data-close-online>Close</button>
+  </div>`;
+  document.body.append(authOverlay);
+
+  const clubOverlay = document.createElement('section');
+  clubOverlay.className = 'online-pop';
+  clubOverlay.hidden = true;
+  clubOverlay.innerHTML = `<div class="online-card">
+    <h2>Club</h2>
+    <div id="online-club-content"></div>
+    <div class="online-error" id="online-club-error" role="status"></div>
+    <button class="secondary" data-close-online>Close</button>
+  </div>`;
+  document.body.append(clubOverlay);
+  const clubNav = document.querySelector('[data-nav="Band"]');
+  if (clubNav?.lastChild?.nodeType === Node.TEXT_NODE) clubNav.lastChild.textContent = 'Club';
+
+  const queueBanner = document.createElement('div');
+  queueBanner.id = 'online-queue';
+  queueBanner.hidden = true;
+  queueBanner.innerHTML = `<span id="online-queue-text">Connecting…</span><button id="online-cancel-queue">Cancel</button>`;
+  document.body.append(queueBanner);
+
+  const status = document.createElement('div');
+  status.id = 'online-status';
+  status.textContent = 'Online: connecting';
+  document.body.append(status);
+
+  const toast = document.createElement('div');
+  toast.id = 'online-toast';
+  toast.hidden = true;
+  document.body.append(toast);
+  let toastTimer;
+
+  function say(message) {
+    toast.textContent = message;
+    toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 2800);
+  }
+
+  async function request(path, options = {}) {
+    const headers = { 'content-type': 'application/json', ...(options.headers || {}) };
+    if (token) headers.authorization = `Bearer ${token}`;
+    const response = await fetch(endpoint(path), { ...options, headers });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
+    return result;
+  }
+
+  function setAuthMode(mode) {
+    authMode = mode;
+    const register = mode === 'register';
+    document.getElementById('online-auth-title').textContent = user ? 'Your account' : register ? 'Create account' : 'Sign in';
+    document.getElementById('online-auth-hint').textContent = user
+      ? `Signed in as ${user.email}`
+      : 'Your account saves progress and lets you play with other people.';
+    document.getElementById('online-nickname').hidden = !user && !register;
+    document.getElementById('online-nickname').required = register;
+    document.getElementById('online-nickname').value = user?.nickname || '';
+    document.getElementById('online-email').hidden = !!user;
+    document.getElementById('online-password').hidden = !!user;
+    document.getElementById('online-auth-submit').textContent = user ? 'Save nickname' : register ? 'Create account' : 'Sign in';
+    document.getElementById('online-auth-switch').hidden = !!user;
+    document.getElementById('online-auth-switch').textContent = register ? 'Already have an account? Sign in' : 'Create account';
+    document.getElementById('online-auth-error').textContent = '';
+  }
+
+  function showAuth(mode = user ? 'profile' : 'login') {
+    if (mode === 'profile' && user) {
+      setAuthMode('profile');
+      document.getElementById('online-email').value = user.email;
+      document.getElementById('online-password').value = '';
+      document.getElementById('online-password').placeholder = 'Password is not needed to change nickname';
+      document.getElementById('online-password').required = false;
+      document.getElementById('online-auth-submit').onclick = null;
+      document.getElementById('online-auth-submit').after;
+      document.getElementById('online-auth-form').dataset.profile = '1';
+      document.getElementById('online-auth-form').querySelector('[data-logout]')?.remove();
+      const logout = document.createElement('button');
+      logout.type = 'button';
+      logout.className = 'secondary';
+      logout.dataset.logout = '1';
+      logout.textContent = 'Sign out';
+      document.getElementById('online-auth-form').append(logout);
+      logout.onclick = signOut;
+    } else {
+      document.getElementById('online-password').placeholder = 'Password (at least 10 characters)';
+      document.getElementById('online-password').required = true;
+      document.getElementById('online-auth-form').dataset.profile = '';
+      setAuthMode(mode);
+    }
+    authOverlay.hidden = false;
+  }
+
+  function emitProfile() {
+    if (!user) return;
+    status.textContent = `Online: ${user.nickname}`;
+    const name = document.querySelector('.player span');
+    if (name) {
+      name.replaceChildren(document.createTextNode(user.nickname), document.createElement('br'));
+      const level = document.createElement('em');
+      level.textContent = `level ${Math.floor((user.progress?.xp || 0) / 60)}`;
+      name.append(level);
+    }
+    document.dispatchEvent(new CustomEvent('online:profile', { detail: user }));
+  }
+
+  function setUser(nextUser) {
+    user = nextUser;
+    emitProfile();
+    connect();
+  }
+
+  function connect(force = false) {
+    clearTimeout(reconnectTimer);
+    if (force && ws && ws.readyState < WebSocket.CLOSING) ws.close();
+    if (!token || ws?.readyState === WebSocket.OPEN || ws?.readyState === WebSocket.CONNECTING) return;
+    const origin = apiBase || location.origin;
+    const socketUrl = `${origin.replace(/^http/, 'ws')}/realtime`;
+    ws = new WebSocket(socketUrl);
+    ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token })));
+    ws.addEventListener('message', event => {
+      let message;
+      try { message = JSON.parse(event.data); } catch { return; }
+      if (message.type === 'ready') {
+        status.textContent = `Online: ${user?.nickname || 'connected'}`;
+        if (pendingQueue) {
+          ws.send(JSON.stringify(pendingQueue));
+          pendingQueue = null;
+        }
+      } else if (message.type === 'queue_joined' || message.type === 'queue_status') {
+        showQueue(message.players, message.maxPlayers, message.seconds);
+      } else if (message.type === 'queue_cancelled') {
+        queueBanner.hidden = true;
+        clearInterval(queueTimeout);
+      } else if (message.type === 'match_found') {
+        queueBanner.hidden = true;
+        clearInterval(queueTimeout);
+        document.dispatchEvent(new CustomEvent('online:match', { detail: { ...message.match, userId: user.id } }));
+      } else if (message.type === 'player_state' || message.type === 'player_action' || message.type === 'player_left') {
+        document.dispatchEvent(new CustomEvent(`online:${message.type}`, { detail: message }));
+      } else if (message.type === 'club_chat') {
+        document.dispatchEvent(new CustomEvent('online:club-chat', { detail: message }));
+      } else if (message.type === 'error') {
+        say(message.message);
+      }
+    });
+    ws.addEventListener('close', () => {
+      status.textContent = user ? `Online: reconnecting…` : 'Online: disconnected';
+      if (token) reconnectTimer = setTimeout(connect, 2000);
+    });
+    ws.addEventListener('error', () => {
+      status.textContent = 'Online: connection error';
+    });
+  }
+
+  function showQueue(players = 1, maxPlayers = 10, seconds = 30) {
+    if (queueBanner.hidden) {
+      queueStartedAt = Date.now() - (30 - seconds) * 1000;
+    }
+    queueBanner.hidden = false;
+    const text = document.getElementById('online-queue-text');
+    clearInterval(queueTimeout);
+    const draw = () => {
+      const left = Math.max(0, 30 - Math.floor((Date.now() - queueStartedAt) / 1000));
+      text.textContent = `Finding players… ${players}/${maxPlayers} · match starts in ${left}s`;
+    };
+    draw();
+    queueTimeout = setInterval(draw, 500);
+  }
+
+  async function startQueue() {
+    if (!user) {
+      pendingQueue = {
+        type: 'queue_join',
+        mode: document.getElementById('mode')?.textContent || 'showdown',
+        brawler: window.onlineSelectedBrawler?.() || 'Rusty'
+      };
+      showAuth('login');
+      return;
+    }
+    const mode = document.getElementById('mode')?.textContent || 'showdown';
+    const message = {
+      type: 'queue_join',
+      mode: ['showdown', 'brawlball', 'heist'].includes(mode) ? mode : 'showdown',
+      brawler: window.onlineSelectedBrawler?.() || 'Rusty'
+    };
+    if (ws?.readyState === WebSocket.OPEN) {
+      pendingQueue = null;
+      ws.send(JSON.stringify(message));
+    } else {
+      pendingQueue = message;
+      connect();
+      say('Connecting to online server…');
+    }
+  }
+
+  function cancelQueue() {
+    pendingQueue = null;
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'queue_cancel' }));
+    queueBanner.hidden = true;
+    clearInterval(queueTimeout);
+  }
+
+  async function showClub() {
+    if (!user) {
+      showAuth('login');
+      return;
+    }
+    clubOverlay.hidden = false;
+    document.getElementById('online-club-error').textContent = '';
+    await renderClub();
+  }
+
+  async function renderClub() {
+    const root = document.getElementById('online-club-content');
+    try {
+      const { club } = await request('/api/club');
+      currentClub = club;
+      root.replaceChildren();
+      if (!club) {
+        root.innerHTML = `<p>Create a club or join one using an invite code.</p>
+          <form id="online-create-club"><input name="name" placeholder="Club name" minlength="3" maxlength="24" required><button>Create club</button></form>
+          <form id="online-join-club"><input name="inviteCode" placeholder="Invite code" maxlength="12" required><button>Join club</button></form>`;
+      } else {
+        const title = document.createElement('h3');
+        title.textContent = club.name;
+        const invite = document.createElement('p');
+        invite.textContent = `Invite code: ${club.inviteCode}`;
+        const roster = document.createElement('div');
+        roster.className = 'online-roster';
+        for (const member of club.members) {
+          const item = document.createElement('div');
+          item.textContent = `${member.online ? '🟢' : '⚫'} ${member.nickname}`;
+          roster.append(item);
+        }
+        const chat = document.createElement('div');
+        chat.id = 'online-chat';
+        chat.className = 'online-chat';
+        chat.setAttribute('aria-live', 'polite');
+        const chatForm = document.createElement('form');
+        chatForm.id = 'online-chat-form';
+        chatForm.className = 'online-chat-form';
+        chatForm.innerHTML = `<input name="text" maxlength="240" placeholder="Message your club" required><button>Send</button>`;
+        root.append(title, invite, roster, chat, chatForm);
+        chatForm.addEventListener('submit', event => {
+          event.preventDefault();
+          const text = new FormData(chatForm).get('text').toString().trim();
+          if (text && ws?.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'club_chat', text }));
+            chatForm.reset();
+          } else {
+            document.getElementById('online-club-error').textContent = 'Connecting to the online server…';
+          }
+        });
+        clearInterval(clubPoll);
+        clubPoll = setInterval(() => {
+          if (!clubOverlay.hidden) renderClub();
+        }, 12_000);
+      }
+      const createForm = document.getElementById('online-create-club');
+      createForm?.addEventListener('submit', async event => {
+        event.preventDefault();
+        await clubAction(() => request('/api/clubs', {
+          method: 'POST',
+          body: JSON.stringify({ name: new FormData(createForm).get('name') })
+        }));
+      });
+      const joinForm = document.getElementById('online-join-club');
+      joinForm?.addEventListener('submit', async event => {
+        event.preventDefault();
+        await clubAction(() => request('/api/clubs/join', {
+          method: 'POST',
+          body: JSON.stringify({ inviteCode: new FormData(joinForm).get('inviteCode') })
+        }));
+      });
+      if (club) {
+        const leaveButton = document.createElement('button');
+        leaveButton.className = 'danger';
+        leaveButton.textContent = 'Leave club';
+        leaveButton.onclick = async () => {
+          await clubAction(() => request('/api/clubs/membership', { method: 'DELETE' }));
+        };
+        root.append(leaveButton);
+      }
+    } catch (error) {
+      document.getElementById('online-club-error').textContent = error.message;
+    }
+  }
+
+  async function clubAction(action) {
+    try {
+      await action();
+      await request('/api/me').then(result => { user = result.user; });
+      connect(true);
+      await renderClub();
+    } catch (error) {
+      document.getElementById('online-club-error').textContent = error.message;
+    }
+  }
+
+  function addClubMessage(message) {
+    const chat = document.getElementById('online-chat');
+    if (!chat) return;
+    const line = document.createElement('p');
+    line.textContent = `${message.nickname}: ${message.text}`;
+    chat.append(line);
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  async function signOut() {
+    try { await request('/api/auth/logout', { method: 'POST' }); } catch { /* local sign-out still clears the session */ }
+    token = '';
+    user = null;
+    localStorage.removeItem(TOKEN_KEY);
+    ws?.close();
+    ws = null;
+    authOverlay.hidden = true;
+    status.textContent = 'Online: signed out';
+  }
+
+  document.getElementById('online-auth-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const errorBox = document.getElementById('online-auth-error');
+    errorBox.textContent = '';
+    try {
+      if (user && form.dataset.profile) {
+        const result = await request('/api/profile', {
+          method: 'PATCH',
+          body: JSON.stringify({ nickname: document.getElementById('online-nickname').value })
+        });
+        setUser({ ...user, ...result.user });
+      } else {
+        const register = authMode === 'register';
+        const result = await request(register ? '/api/auth/register' : '/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({
+            email: document.getElementById('online-email').value,
+            password: document.getElementById('online-password').value,
+            nickname: document.getElementById('online-nickname').value
+          })
+        });
+        token = result.token;
+        localStorage.setItem(TOKEN_KEY, token);
+        user = result.user;
+        authOverlay.hidden = true;
+        setUser(user);
+        const pending = pendingQueue;
+        if (pending) {
+          connect();
+          if (ws?.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify(pending));
+            pendingQueue = null;
+          }
+        } else {
+          await request('/api/me').then(me => setUser(me.user));
+        }
+      }
+      if (authMode === 'profile') authOverlay.hidden = true;
+    } catch (error) {
+      errorBox.textContent = error.message;
+    }
+  });
+
+  document.getElementById('online-auth-switch').addEventListener('click', () => {
+    setAuthMode(authMode === 'register' ? 'login' : 'register');
+  });
+  document.getElementById('online-cancel-queue').addEventListener('click', cancelQueue);
+  document.addEventListener('click', event => {
+    if (event.target.closest('[data-close-online]')) {
+      authOverlay.hidden = true;
+      clubOverlay.hidden = true;
+      clearInterval(clubPoll);
+    }
+  });
+  document.addEventListener('online:club-chat', event => addClubMessage(event.detail));
+  document.getElementById('s').addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.dataset.msg === 'Player profile') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      showAuth(user ? 'profile' : 'login');
+    } else if (button.dataset.nav === 'Band') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      showClub();
+    } else if (button.classList.contains('play')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      startQueue();
+    }
+  }, true);
+
+  function saveProgress(progress) {
+    if (!token || !user) return;
+    clearTimeout(saveTimeout);
+    saveTimeout = setTimeout(() => {
+      request('/api/progress', { method: 'PUT', body: JSON.stringify({ progress }) })
+        .catch(error => say(`Progress save failed: ${error.message}`));
+    }, 500);
+  }
+
+  function sendState(state) {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: 'player_state', state }));
+  }
+
+  function sendAction(action, angle) {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: 'player_action', action, angle }));
+  }
+
+  function leaveMatch() {
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'match_leave' }));
+  }
+
+  const client = {
+    get user() { return user; },
+    get currentClub() { return currentClub; },
+    showAuth,
+    showClub,
+    queue: startQueue,
+    saveProgress,
+    sendState,
+    sendAction,
+    leaveMatch,
+    say,
+    signOut
+  };
+  window.onlineClient = client;
+
+  if (token) {
+    request('/api/me').then(result => {
+      setUser(result.user);
+      if (result.user.progress && Object.keys(result.user.progress).length) {
+        document.dispatchEvent(new CustomEvent('online:progress', { detail: result.user.progress }));
+      }
+    }).catch(() => {
+      token = '';
+      localStorage.removeItem(TOKEN_KEY);
+      status.textContent = 'Online: sign in';
+    });
+  } else {
+    status.textContent = 'Online: sign in';
+  }
+})();

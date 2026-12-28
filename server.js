@@ -193,7 +193,10 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
   }
 
   function write(socket, data) {
-    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
+    if (socket.readyState === WebSocket.OPEN) {
+      if (data.type === 'player_state' && socket.bufferedAmount > 32_768) return;
+      socket.send(JSON.stringify(data));
+    }
   }
 
   function sendUser(userId, data) {
@@ -495,7 +498,9 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
           return write(socket, { type: 'error', message: 'You are already queued or in a match' });
         }
         const mode = ['showdown', 'brawlball', 'heist'].includes(message.mode) ? message.mode : 'showdown';
-        const brawler = message.brawler === 'Dotty' ? 'Dotty' : 'Rusty';
+        const brawler = ['Rusty', 'Dotty', 'Blaze', 'Aegis', 'Mistral'].includes(message.brawler)
+          ? message.brawler
+          : 'Rusty';
         queue.push({ id: String(user.id), nickname: user.nickname, mode, brawler });
         let timer = queueTimers.get(mode);
         if (!timer) {

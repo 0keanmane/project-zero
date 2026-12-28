@@ -254,9 +254,10 @@ test('accounts, persistent profile/progress, clubs, and 30-second matchmaking wo
   const firstMatch = waitFor(firstSocket, 'match_found');
   const secondMatch = waitFor(secondSocket, 'match_found');
   firstSocket.send(JSON.stringify({ type: 'queue_join', mode: 'showdown', brawler: 'Rusty' }));
-  secondSocket.send(JSON.stringify({ type: 'queue_join', mode: 'showdown', brawler: 'Dotty' }));
+  secondSocket.send(JSON.stringify({ type: 'queue_join', mode: 'showdown', brawler: 'Mistral' }));
   const [matchA, matchB] = await Promise.all([firstMatch, secondMatch]);
   assert.equal(matchA.match.id, matchB.match.id);
+  assert.equal(matchB.match.players.find(player => player.id === second.user.id).brawler, 'Mistral');
   assert.equal(matchA.match.players.length, 10);
   assert.equal(matchA.match.players.filter(player => player.bot).length, 8);
 

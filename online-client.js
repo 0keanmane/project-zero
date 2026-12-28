@@ -19,6 +19,31 @@
     .online-pop{position:fixed;inset:0;z-index:80;display:grid;place-items:center;background:#000b;padding:20px;color:#fff;font:20px 'Lilita One','Arial Black',sans-serif}
     .online-pop[hidden]{display:none}
     .online-card{width:min(560px,96vw);max-height:90vh;overflow:auto;background:linear-gradient(#226ab4,#122951);border:5px solid #08132b;border-radius:20px;padding:24px;box-shadow:0 12px #0008;text-align:center}
+    .online-card.club-card{width:min(760px,96vw);padding:0;text-align:left;background:#10254c}
+    .club-shell{padding:22px}
+    .club-banner{display:flex;align-items:center;gap:16px;padding:20px;background:linear-gradient(115deg,#245db1,#17315e);border:3px solid #08132b;border-radius:16px}
+    .club-crest{display:grid;place-items:center;flex:0 0 74px;height:74px;border:3px solid #08132b;border-radius:18px;background:linear-gradient(145deg,#ffd23a,#ff8a1f);font-size:38px;text-shadow:0 3px #8b390d}
+    .club-banner h2{margin:0;font-size:30px;overflow-wrap:anywhere}
+    .club-kicker{color:#8edbff;font-size:13px;letter-spacing:2px;text-transform:uppercase}
+    .club-banner p{margin:2px 0 0;color:#d4e8ff;font-size:15px}
+    .club-invite{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 0;padding:12px 16px;background:#0a1a39;border:2px solid #31527f;border-radius:12px}
+    .club-invite strong{color:#ffdf3a;letter-spacing:2px}
+    .club-card button{font-size:16px;padding:8px 12px}
+    .club-columns{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+    .club-panel{min-width:0;padding:14px;background:#17325f;border:2px solid #08132b;border-radius:14px}
+    .club-panel h3{margin-bottom:10px;font-size:20px}
+    .club-roster{display:grid;gap:7px;max-height:190px;overflow:auto}
+    .club-member{display:flex;align-items:center;gap:10px;padding:9px;background:#10203f;border-radius:9px}
+    .club-member>span:last-child{margin-left:auto;color:#a8c6e8;font:12px Arial,sans-serif}
+    .club-dot{width:11px;height:11px;border-radius:50%;background:#73839b;box-shadow:0 0 0 3px #73839b33}
+    .club-dot.online{background:#45e77a;box-shadow:0 0 0 3px #45e77a33}
+    .club-form{display:grid;gap:8px;margin:8px 0 0}
+    .club-form input{margin:0}
+    .club-form button{width:100%;margin:0}
+    .club-landing{text-align:center}
+    .club-landing .club-banner{justify-content:center;text-align:left}
+    .club-chat{margin-top:12px}
+    @media(max-width:620px){.club-shell{padding:12px}.club-columns{grid-template-columns:1fr}.club-invite{flex-wrap:wrap}.club-banner{padding:14px}.club-crest{flex-basis:58px;height:58px;font-size:30px}}
     .online-card h2{font-size:38px;margin-bottom:12px}
     .online-card p{margin:8px 0;color:#d4e8ff}
     .online-card input,.online-card button{font:inherit;color:#fff;border:4px solid #08132b;border-radius:10px;padding:12px;background:#17325f}
@@ -65,12 +90,12 @@
   clubOverlay.className = 'online-pop';
   clubOverlay.hidden = true;
   clubOverlay.innerHTML = `<div class="online-card">
-    <h2>Club</h2>
     <div id="online-club-content"></div>
     <div class="online-error" id="online-club-error" role="status"></div>
     <button class="secondary" data-close-online>Close</button>
   </div>`;
   document.body.append(clubOverlay);
+  let clubMessages = [];
   const clubNav = document.querySelector('[data-nav="Band"]');
   if (clubNav?.lastChild?.nodeType === Node.TEXT_NODE) clubNav.lastChild.textContent = 'Club';
 
@@ -268,6 +293,7 @@
       return;
     }
     clubOverlay.hidden = false;
+    clubOverlay.querySelector('.online-card').classList.add('club-card');
     document.getElementById('online-club-error').textContent = '';
     await renderClub();
   }
@@ -279,30 +305,81 @@
       currentClub = club;
       root.replaceChildren();
       if (!club) {
-        root.innerHTML = `<p>Create a club or join one using an invite code.</p>
-          <form id="online-create-club"><input name="name" placeholder="Club name" minlength="3" maxlength="24" required><button>Create club</button></form>
-          <form id="online-join-club"><input name="inviteCode" placeholder="Invite code" maxlength="12" required><button>Join club</button></form>`;
+        clubMessages = [];
+        root.innerHTML = `<div class="club-shell club-landing">
+          <div class="club-banner"><div class="club-crest">⚡</div><div><div class="club-kicker">Build your crew</div><h2>Join the club</h2><p>Team up, share tips, and chat between battles.</p></div></div>
+          <div class="club-columns">
+            <section class="club-panel"><h3>Create a club</h3><form id="online-create-club" class="club-form"><input name="name" placeholder="Club name" minlength="3" maxlength="24" required><button>Create club</button></form></section>
+            <section class="club-panel"><h3>Join a crew</h3><form id="online-join-club" class="club-form"><input name="inviteCode" placeholder="Enter invite code" maxlength="12" required><button>Join with code</button></form></section>
+          </div></div>`;
       } else {
-        const title = document.createElement('h3');
-        title.textContent = club.name;
-        const invite = document.createElement('p');
-        invite.textContent = `Invite code: ${club.inviteCode}`;
+        const shell = document.createElement('div');
+        shell.className = 'club-shell';
+        const banner = document.createElement('header');
+        banner.className = 'club-banner';
+        banner.innerHTML = `<div class="club-crest">⚡</div><div><div class="club-kicker">Your crew</div><h2></h2><p>Battle together. Stay connected.</p></div>`;
+        banner.querySelector('h2').textContent = club.name;
+        const invite = document.createElement('div');
+        invite.className = 'club-invite';
+        const inviteLabel = document.createElement('span');
+        inviteLabel.textContent = 'INVITE CODE';
+        const inviteCode = document.createElement('strong');
+        inviteCode.textContent = club.inviteCode;
+        const copyInvite = document.createElement('button');
+        copyInvite.type = 'button';
+        copyInvite.textContent = 'Copy code';
+        copyInvite.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(club.inviteCode);
+            say('Invite code copied');
+          } catch {
+            say(`Invite code: ${club.inviteCode}`);
+          }
+        };
+        invite.append(inviteLabel, inviteCode, copyInvite);
+        const columns = document.createElement('div');
+        columns.className = 'club-columns';
+        const rosterPanel = document.createElement('section');
+        rosterPanel.className = 'club-panel';
+        const rosterTitle = document.createElement('h3');
+        rosterTitle.textContent = `Members · ${club.members.length}`;
         const roster = document.createElement('div');
-        roster.className = 'online-roster';
+        roster.className = 'club-roster';
         for (const member of club.members) {
           const item = document.createElement('div');
-          item.textContent = `${member.online ? '🟢' : '⚫'} ${member.nickname}`;
+          item.className = 'club-member';
+          const dot = document.createElement('span');
+          dot.className = `club-dot${member.online ? ' online' : ''}`;
+          const nickname = document.createElement('strong');
+          nickname.textContent = member.nickname;
+          const presence = document.createElement('span');
+          presence.textContent = member.online ? 'ONLINE' : 'OFFLINE';
+          item.append(dot, nickname, presence);
           roster.append(item);
         }
+        rosterPanel.append(rosterTitle, roster);
         const chat = document.createElement('div');
         chat.id = 'online-chat';
-        chat.className = 'online-chat';
+        chat.className = 'online-chat club-chat';
         chat.setAttribute('aria-live', 'polite');
+        for (const message of clubMessages) {
+          const line = document.createElement('p');
+          line.textContent = `${message.nickname}: ${message.text}`;
+          chat.append(line);
+        }
+        chat.scrollTop = chat.scrollHeight;
         const chatForm = document.createElement('form');
         chatForm.id = 'online-chat-form';
         chatForm.className = 'online-chat-form';
         chatForm.innerHTML = `<input name="text" maxlength="240" placeholder="Message your club" required><button>Send</button>`;
-        root.append(title, invite, roster, chat, chatForm);
+        const chatPanel = document.createElement('section');
+        chatPanel.className = 'club-panel';
+        const chatTitle = document.createElement('h3');
+        chatTitle.textContent = 'Club chat';
+        chatPanel.append(chatTitle, chat, chatForm);
+        columns.append(rosterPanel, chatPanel);
+        shell.append(banner, invite, columns);
+        root.append(shell);
         chatForm.addEventListener('submit', event => {
           event.preventDefault();
           const text = new FormData(chatForm).get('text').toString().trim();
@@ -360,6 +437,8 @@
   }
 
   function addClubMessage(message) {
+    clubMessages.push(message);
+    if (clubMessages.length > 50) clubMessages.shift();
     const chat = document.getElementById('online-chat');
     if (!chat) return;
     const line = document.createElement('p');

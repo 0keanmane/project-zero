@@ -26,6 +26,7 @@ Open `http://localhost:4173`. The server creates the required tables on startup.
 - Matchmaking waits 30 seconds, then starts a match with queued players and bots filling the remaining slots (10 for Showdown, 6 for 3v3 modes).
 - Player positions, health, and attack actions are relayed through WebSockets.
 - Accounts save nickname and game progress; clubs support invite codes, rosters, online status, and chat.
+- The brawler roster includes Rusty, Dotty, Blaze, Aegis, and Mistral; online movement updates are smoothed on each player's screen.
 
 This is an online MVP: clients simulate combat locally and relay their state, so match outcomes are not yet authoritative or cheat-resistant.
 

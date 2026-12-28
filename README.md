@@ -25,6 +25,7 @@ Open `http://localhost:4173`. The server creates the required tables on startup.
 
 - Matchmaking waits 30 seconds, then starts a match with queued players and bots filling the remaining slots (10 for Showdown, 6 for 3v3 modes).
 - Player positions, health, upgrade levels, and attack actions are relayed through WebSockets.
+- The public trophy leaderboard ranks saved player accounts; signed-in players can review their latest 20 saved matches.
 - Accounts save brawler trophies, Trophy Road rewards, coins, Power Points, levels, and other game progress.
 - Friends can be added by 8-character code; clubs support invite codes, rosters, online status, and chat.
 - Trophy Road unlocks brawlers; character upgrades use coins and Power Points, and Brawl Boxes award coins or Power Points with a 5% chance of 5 gems.

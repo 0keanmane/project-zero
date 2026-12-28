@@ -53,6 +53,11 @@
     .friend-list{display:grid;gap:8px;max-height:300px;overflow:auto;text-align:left}
     .friend-row{display:flex;align-items:center;gap:10px;padding:12px;background:#10203f;border:2px solid #08132b;border-radius:10px}
     .friend-row span:last-child{margin-left:auto;color:#a8c6e8;font:12px Arial,sans-serif}
+    .stats-card{width:min(720px,96vw)}
+    .stats-list{display:grid;gap:7px;max-height:55vh;overflow:auto;text-align:left}
+    .stats-row{display:grid;grid-template-columns:48px 1fr auto;align-items:center;gap:12px;padding:11px 14px;background:#10203f;border:2px solid #08132b;border-radius:10px}
+    .stats-row strong:first-child{color:#ffdf3a}
+    .stats-row span:last-child{color:#a8c6e8}
     .online-card h2{font-size:38px;margin-bottom:12px}
     .online-card p{margin:8px 0;color:#d4e8ff}
     .online-card input,.online-card button{font:inherit;color:#fff;border:4px solid #08132b;border-radius:10px;padding:12px;background:#17325f}
@@ -119,6 +124,16 @@
   </div>`;
   document.body.append(friendsOverlay);
   let friendsPoll = null;
+  const statsOverlay = document.createElement('section');
+  statsOverlay.className = 'online-pop';
+  statsOverlay.hidden = true;
+  statsOverlay.innerHTML = `<div class="online-card stats-card">
+    <h2 id="online-stats-title"></h2>
+    <div class="online-error" id="online-stats-error" role="status"></div>
+    <div id="online-stats-list" class="stats-list"></div>
+    <button class="secondary" data-close-online>Close</button>
+  </div>`;
+  document.body.append(statsOverlay);
   const clubNav = document.querySelector('[data-nav="Band"]');
   if (clubNav?.lastChild?.nodeType === Node.TEXT_NODE) clubNav.lastChild.textContent = 'Club';
 
@@ -303,6 +318,69 @@
     }
   }
 
+  function showStats(title, entries, emptyMessage) {
+    statsOverlay.hidden = false;
+    document.getElementById('online-stats-title').textContent = title;
+    document.getElementById('online-stats-error').textContent = '';
+    const list = document.getElementById('online-stats-list');
+    list.replaceChildren();
+    if (!entries.length) {
+      const empty = document.createElement('p');
+      empty.textContent = emptyMessage;
+      list.append(empty);
+      return;
+    }
+    for (const entry of entries) {
+      const row = document.createElement('div');
+      row.className = 'stats-row';
+      for (const value of entry) {
+        const cell = document.createElement(value.heading ? 'strong' : 'span');
+        cell.textContent = value.text;
+        if (value.heading) cell.className = 'rank';
+        row.append(cell);
+      }
+      list.append(row);
+    }
+  }
+
+  async function showLeaderboard() {
+    showStats('Trophy Leaderboard', [], '');
+    try {
+      const { players } = await request('/api/leaderboard');
+      showStats('Trophy Leaderboard', players.map(player => [
+        { text: `#${player.rank}`, heading: true },
+        { text: player.nickname },
+        { text: `🏆 ${player.trophies}` }
+      ]), 'No players on the leaderboard yet.');
+    } catch (error) {
+      document.getElementById('online-stats-error').textContent = error.message;
+    }
+  }
+
+  async function showBattleLog() {
+    const localMatches = JSON.parse(localStorage.getItem('project-zero-battlelog') || '[]');
+    showStats('Recent Battles', [], '');
+    try {
+      const { matches } = user ? await request('/api/battles') : { matches: localMatches };
+      showStats('Recent Battles', matches.map(match => [
+        { text: match.result, heading: true },
+        { text: `${match.mode} · ${match.brawler} · ${new Date(match.playedAt).toLocaleString()}` },
+        { text: `${match.trophyDelta > 0 ? '+' : ''}${match.trophyDelta} 🏆` }
+      ]), 'No recorded matches yet.');
+    } catch (error) {
+      document.getElementById('online-stats-error').textContent = error.message;
+    }
+  }
+
+  async function recordMatch(match) {
+    const localMatches = JSON.parse(localStorage.getItem('project-zero-battlelog') || '[]');
+    localMatches.unshift({ ...match, playedAt: new Date().toISOString() });
+    localStorage.setItem('project-zero-battlelog', JSON.stringify(localMatches.slice(0, 20)));
+    if (token && user) {
+      await request('/api/battles', { method: 'POST', body: JSON.stringify(match) });
+    }
+  }
+
   function cancelQueue() {
     pendingQueue = null;
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'queue_cancel' }));
@@ -335,6 +413,7 @@
         empty.textContent = 'No friends yet — share your code to get started.';
         list.append(empty);
       }
+
       for (const friend of friends) {
         const row = document.createElement('div');
         row.className = 'friend-row';
@@ -601,6 +680,7 @@
       authOverlay.hidden = true;
       clubOverlay.hidden = true;
       friendsOverlay.hidden = true;
+      statsOverlay.hidden = true;
       clearInterval(clubPoll);
       clearInterval(friendsPoll);
     }
@@ -621,6 +701,14 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       showFriends();
+    } else if (button.dataset.msg === 'Leaderboard') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      showLeaderboard();
+    } else if (button.dataset.msg === 'Battlelog') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      showBattleLog();
     } else if (button.classList.contains('play')) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -657,7 +745,10 @@
     showAuth,
     showClub,
     showFriends,
+    showLeaderboard,
+    showBattleLog,
     queue: startQueue,
+    recordMatch,
     saveProgress,
     sendState,
     sendAction,

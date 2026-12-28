@@ -16,9 +16,11 @@ class MemoryPool {
     this.sessions = new Map();
     this.clubs = [];
     this.friendships = [];
+    this.matches = [];
     this.members = new Map();
     this.nextPlayerId = 1;
     this.nextClubId = 1;
+    this.nextMatchId = 1;
   }
 
   async connect() {
@@ -47,6 +49,14 @@ class MemoryPool {
     }
     if (statement.startsWith('SELECT * FROM players WHERE email')) {
       return { rows: this.players.filter(player => player.email === values[0]) };
+    }
+    if (statement.startsWith('SELECT id, nickname, GREATEST(')) {
+      const players = this.players.map(player => ({
+        id: player.id,
+        nickname: player.nickname,
+        trophies: Math.max(player.progress.tr || 0, Object.values(player.progress.tb || {}).reduce((sum, value) => sum + value, 0))
+      })).sort((a, b) => b.trophies - a.trophies || a.nickname.localeCompare(b.nickname)).slice(0, 100);
+      return { rows: players };
     }
     if (statement.includes('FROM sessions s JOIN players p')) {
       const session = this.sessions.get(values[0]);
@@ -107,6 +117,18 @@ class MemoryPool {
       const player = this.players.find(entry => entry.id === id);
       player.progress = JSON.parse(progress);
       return { rows: [{ progress: player.progress }] };
+    }
+    if (statement.startsWith('INSERT INTO match_history')) {
+      const [player_id, mode, brawler, result, trophy_delta, trophy_total] = values;
+      const match = {
+        id: this.nextMatchId++, player_id, mode, brawler, result, trophy_delta, trophy_total, played_at: new Date()
+      };
+      this.matches.push(match);
+      return { rows: [match] };
+    }
+    if (statement.startsWith('SELECT id, mode, brawler, result, trophy_delta, trophy_total, played_at FROM match_history')) {
+      return { rows: this.matches.filter(match => match.player_id === values[0])
+        .sort((a, b) => b.played_at - a.played_at || b.id - a.id).slice(0, 20) };
     }
     if (statement.startsWith('INSERT INTO clubs')) {
       const [name, invite_code, owner_id] = values;
@@ -214,6 +236,12 @@ test('accounts, persistent profile/progress, clubs, and 30-second matchmaking wo
   const second = await register('two@example.test', 'Player Two');
   assert.equal(typeof first.user.id, 'string');
   assert.equal('password_hash' in first.user, false);
+  const leaderboardResponse = await fetch(`${base}/api/leaderboard`);
+  assert.equal(leaderboardResponse.status, 200);
+  assert.deepEqual((await leaderboardResponse.json()).players, [
+    { rank: 1, nickname: 'Player One', trophies: 0 },
+    { rank: 2, nickname: 'Player Two', trophies: 0 }
+  ]);
 
   let response = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
@@ -240,6 +268,18 @@ test('accounts, persistent profile/progress, clubs, and 30-second matchmaking wo
     tr: 12, coins: 0, gems: 0, xp: 38, tokens: 0, pp: 73,
     tb: { Rusty: 12 }, claimed: {}, own: {}, got: {}, levels: { Rusty: 4 }
   });
+  const rankedPlayers = await fetch(`${base}/api/leaderboard`).then(result => result.json());
+  assert.deepEqual(rankedPlayers.players[0], { rank: 1, nickname: 'New Name', trophies: 12 });
+  response = await fetch(`${base}/api/battles`, {
+    method: 'POST',
+    headers: auth,
+    body: JSON.stringify({ mode: 'showdown', brawler: 'Rusty', result: 'Rank 2', trophyDelta: 9, trophyTotal: 21 })
+  });
+  assert.equal(response.status, 201);
+  response = await fetch(`${base}/api/battles`, { headers: auth });
+  const battleLog = await response.json();
+  assert.equal(battleLog.matches[0].brawler, 'Rusty');
+  assert.equal(battleLog.matches[0].trophyDelta, 9);
 
   const firstFriends = await fetch(`${base}/api/friends`, { headers: auth }).then(result => result.json());
   const secondFriends = await fetch(`${base}/api/friends`, {

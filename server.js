@@ -61,6 +61,17 @@ CREATE TABLE IF NOT EXISTS friendships (
   CHECK (player_id < friend_id),
   PRIMARY KEY (player_id, friend_id)
 );
+CREATE TABLE IF NOT EXISTS match_history (
+  id BIGSERIAL PRIMARY KEY,
+  player_id BIGINT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  mode TEXT NOT NULL CHECK (mode IN ('showdown', 'brawlball', 'heist')),
+  brawler TEXT NOT NULL,
+  result TEXT NOT NULL,
+  trophy_delta INTEGER NOT NULL,
+  trophy_total INTEGER NOT NULL CHECK (trophy_total >= 0),
+  played_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS match_history_player_date_idx ON match_history(player_id, played_at DESC);
 `;
 
 function apiError(status, message) {
@@ -314,6 +325,28 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
         return sendJson(res, 503, { ok: false, error: 'Database unavailable' });
       }
     }
+    if (req.method === 'GET' && path === '/api/leaderboard') {
+      const { rows } = await pool.query(
+        `SELECT id, nickname,
+           GREATEST(
+             COALESCE((progress->>'tr')::BIGINT, 0),
+             COALESCE((
+               SELECT SUM(value::BIGINT)
+               FROM jsonb_each_text(COALESCE(progress->'tb', '{}'::jsonb))
+             ), 0)
+           ) AS trophies
+         FROM players
+         ORDER BY trophies DESC, nickname ASC
+         LIMIT 100`
+      );
+      return sendJson(res, 200, {
+        players: rows.map((player, index) => ({
+          rank: index + 1,
+          nickname: player.nickname,
+          trophies: Number(player.trophies) || 0
+        }))
+      });
+    }
     if (req.method === 'POST' && ['/api/auth/register', '/api/auth/login'].includes(path)) {
       const ip = req.socket.remoteAddress || 'unknown';
       if (isRateLimited(`auth:${ip}`, 12, 60_000)) throw apiError(429, 'Too many sign-in attempts; try again later');
@@ -377,6 +410,53 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
         [JSON.stringify(progress), row.id]
       );
       return sendJson(res, 200, { progress: result.rows[0].progress });
+    }
+    if (req.method === 'GET' && path === '/api/battles') {
+      const { rows } = await pool.query(
+        `SELECT id, mode, brawler, result, trophy_delta, trophy_total, played_at
+         FROM match_history WHERE player_id = $1
+         ORDER BY played_at DESC, id DESC LIMIT 20`,
+        [row.id]
+      );
+      return sendJson(res, 200, { matches: rows.map(match => ({
+        id: String(match.id),
+        mode: match.mode,
+        brawler: match.brawler,
+        result: match.result,
+        trophyDelta: match.trophy_delta,
+        trophyTotal: match.trophy_total,
+        playedAt: match.played_at
+      })) });
+    }
+    if (req.method === 'POST' && path === '/api/battles') {
+      const body = await readJson(req);
+      const modes = ['showdown', 'brawlball', 'heist'];
+      const brawlers = ['Rusty', 'Dotty', 'Blaze', 'Aegis', 'Mistral'];
+      const mode = modes.includes(body.mode) ? body.mode : null;
+      const brawler = brawlers.includes(body.brawler) ? body.brawler : null;
+      const result = cleanText(body.result, 24);
+      const trophyDelta = Number(body.trophyDelta);
+      const trophyTotal = Number(body.trophyTotal);
+      if (!mode || !brawler || !['Victory', 'Defeat', 'Draw', 'Rank 1', 'Rank 2', 'Rank 3', 'Rank 4', 'Rank 5', 'Rank 6', 'Rank 7', 'Rank 8', 'Rank 9', 'Rank 10'].includes(result) ||
+          !Number.isSafeInteger(trophyDelta) || trophyDelta < -1_000_000 || trophyDelta > 1_000_000 ||
+          !Number.isSafeInteger(trophyTotal) || trophyTotal < 0 || trophyTotal > 1_000_000) {
+        throw apiError(400, 'Invalid match result');
+      }
+      const { rows } = await pool.query(
+        `INSERT INTO match_history(player_id, mode, brawler, result, trophy_delta, trophy_total)
+         VALUES($1, $2, $3, $4, $5, $6)
+         RETURNING id, mode, brawler, result, trophy_delta, trophy_total, played_at`,
+        [row.id, mode, brawler, result, trophyDelta, trophyTotal]
+      );
+      return sendJson(res, 201, { match: {
+        id: String(rows[0].id),
+        mode: rows[0].mode,
+        brawler: rows[0].brawler,
+        result: rows[0].result,
+        trophyDelta: rows[0].trophy_delta,
+        trophyTotal: rows[0].trophy_total,
+        playedAt: rows[0].played_at
+      } });
     }
     if (req.method === 'GET' && path === '/api/friends') {
       const friendCode = await ensureFriendCode(row);
@@ -623,8 +703,8 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
         const max = Math.min(100_000, baseHealth * (1 + (level - 1) * 0.05) + 400 * cubes);
         const safeState = {
           userId: String(user.id),
-          x: Math.max(20, Math.min(2540, x)),
-          y: Math.max(20, Math.min(2540, y)),
+          x: Math.max(20, Math.min(2860, x)),
+          y: Math.max(20, Math.min(2860, y)),
           hp: Math.max(0, Math.min(max, hp)),
           max,
           level,

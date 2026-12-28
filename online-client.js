@@ -303,7 +303,7 @@
     if (!user) {
       pendingQueue = {
         type: 'queue_join',
-        mode: document.getElementById('mode')?.textContent === 'heist' ? 'heist' : 'brawlball',
+        mode: ['showdown', 'heist'].includes(document.getElementById('mode')?.textContent) ? document.getElementById('mode').textContent : 'brawlball',
         brawler: window.onlineSelectedBrawler?.() || 'Rusty'
       };
       showAuth('login');
@@ -312,7 +312,7 @@
     const mode = document.getElementById('mode')?.textContent || 'showdown';
     const message = {
       type: 'queue_join',
-      mode: mode === 'heist' ? 'heist' : 'brawlball',
+      mode: ['showdown', 'heist'].includes(mode) ? mode : 'brawlball',
       brawler: window.onlineSelectedBrawler?.() || 'Rusty'
     };
     if (ws?.readyState === WebSocket.OPEN) {

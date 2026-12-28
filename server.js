@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const { createHash, randomBytes, scrypt: scryptCallback, timingSafeEqual } = require('node:crypto');
 const { promisify } = require('node:util');
 const { createServer } = require('node:http');
@@ -265,6 +266,62 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
     }
   }
 
+  const rooms = new Map();
+  const MODES = ['showdown', 'brawlball', 'heist'];
+  const BRAWLERS = ['Rusty', 'Dotty', 'Blaze', 'Aegis', 'Mistral', 'Volta', 'Thorn'];
+  const roomOf = id => [...rooms.values()].find(room => room.members.some(m => m.id === String(id)));
+  const roomSend = (room, data) => room.members.forEach(m => sendUser(m.id, data));
+  const roomUpdate = room => roomSend(room, { type: 'room_state', room });
+
+  function leaveRoom(id) {
+    const room = roomOf(id);
+    if (!room) return;
+    room.members = room.members.filter(m => m.id !== String(id));
+    if (room.members.length) roomUpdate(room);
+    else rooms.delete(room.code);
+  }
+
+  function handleRoom(user, message, fail) {
+    const id = String(user.id);
+    if (message.type === 'room_leave') return leaveRoom(id);
+    const brawler = BRAWLERS.includes(message.brawler) ? message.brawler : 'Rusty';
+    let room = roomOf(id);
+    if (message.type === 'room_create' || message.type === 'room_join') {
+      if (room || queue.some(item => String(item.id) === id) ||
+          [...matches.values()].some(match => match.players.some(p => String(p.id) === id && !p.left))) {
+        return fail('You are already in a room, queue or match');
+      }
+      const member = { id, nickname: user.nickname, brawler, ready: false };
+      if (message.type === 'room_create') {
+        let code;
+        do code = crypto.randomBytes(3).toString('hex').slice(0, 4).toUpperCase(); while (rooms.has(code));
+        room = { code, mode: MODES.includes(message.mode) ? message.mode : 'showdown', members: [member] };
+        rooms.set(code, room);
+      } else {
+        room = rooms.get(String(message.code || '').trim().toUpperCase());
+        if (!room || room.members.length >= 3) return fail('Room not found or full');
+        room.members.push(member);
+      }
+      return roomUpdate(room);
+    }
+    if (!room) return;
+    const me = room.members.find(m => m.id === id);
+    if (message.type === 'room_chat') {
+      const text = String(message.text || '').trim().slice(0, 120);
+      if (text) roomSend(room, { type: 'room_chat', nickname: user.nickname, text });
+      return;
+    }
+    if (message.type === 'room_ready') Object.assign(me, { ready: Boolean(message.ready), brawler });
+    if (message.type === 'room_mode' && room.members[0] === me && MODES.includes(message.mode)) {
+      room.mode = message.mode;
+      room.members.forEach(m => { m.ready = false; });
+    }
+    if (room.members.every(m => m.ready)) {
+      rooms.delete(room.code);
+      createMatch(room.mode, room.members);
+    } else roomUpdate(room);
+  }
+
   function startNextQueue(mode) {
     queueTimers.delete(mode);
     if (!queue.some(item => item.mode === mode)) return;
@@ -274,6 +331,11 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
     for (let i = queue.length - 1; i >= 0; i--) {
       if (selected.has(String(queue[i].id))) queue.splice(i, 1);
     }
+    createMatch(mode, eligible);
+  }
+
+  function createMatch(mode, eligible) {
+    const limit = MATCH_LIMITS[mode] || MAX_PLAYERS;
     const active = eligible.filter(item => playerIsConnected(item.id));
     if (active.length) {
       const matchId = String(nextMatchId++);
@@ -649,7 +711,11 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
         }
       }
       if (!message || typeof message.type !== 'string') return;
+      if (message.type.startsWith('room_')) {
+        return handleRoom(user, message, text => write(socket, { type: 'error', message: text }));
+      }
       if (message.type === 'queue_join') {
+        leaveRoom(user.id);
         if (queue.some(item => String(item.id) === String(user.id)) ||
             [...matches.values()].some(match => match.players.some(player => String(player.id) === String(user.id)))) {
           return write(socket, { type: 'error', message: 'You are already queued or in a match' });
@@ -771,6 +837,7 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
       userSockets?.delete(socket);
       if (userSockets?.size) return;
       sockets.delete(String(user.id));
+      leaveRoom(user.id);
       for (const match of matches.values()) {
         const player = match.players.find(entry => String(entry.id) === String(user.id));
         if (!player || player.left) continue;

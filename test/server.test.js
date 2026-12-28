@@ -365,4 +365,16 @@ test('accounts, persistent profile/progress, clubs, and 30-second matchmaking wo
   assert.equal(syncedState.state.x, 900);
   assert.equal(syncedState.state.level, 9);
   assert.equal(syncedState.state.max, 7680);
+  firstSocket.send(JSON.stringify({ type: 'match_leave' }));
+  secondSocket.send(JSON.stringify({ type: 'match_leave' }));
+  const created = waitFor(firstSocket, 'room_state');
+  firstSocket.send(JSON.stringify({ type: 'room_create', mode: 'heist' }));
+  const { code } = (await created).room;
+  const joined = waitFor(firstSocket, 'room_state');
+  secondSocket.send(JSON.stringify({ type: 'room_join', code }));
+  assert.equal((await joined).room.members.length, 2);
+  const started = waitFor(secondSocket, 'match_found');
+  firstSocket.send(JSON.stringify({ type: 'room_ready', ready: true }));
+  secondSocket.send(JSON.stringify({ type: 'room_ready', ready: true }));
+  assert.equal((await started).match.players.length, 6);
 });

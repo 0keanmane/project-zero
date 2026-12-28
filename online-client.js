@@ -259,7 +259,10 @@
       } else if (message.type === 'queue_cancelled') {
         queueBanner.hidden = true;
         clearInterval(queueTimeout);
+      } else if (message.type === 'room_state' || message.type === 'room_chat') {
+        document.dispatchEvent(new CustomEvent(`online:${message.type}`, { detail: message }));
       } else if (message.type === 'match_found') {
+        document.getElementById('room')?.setAttribute('hidden', '');
         queueBanner.hidden = true;
         clearInterval(queueTimeout);
         document.dispatchEvent(new CustomEvent('online:match', { detail: { ...message.match, userId: user.id } }));
@@ -269,6 +272,7 @@
         document.dispatchEvent(new CustomEvent('online:club-chat', { detail: message }));
       } else if (message.type === 'error') {
         say(message.message);
+        if (message.message === 'Room not found or full') document.querySelector('button[data-msg="Creating room"]')?.click();
       }
     });
     ws.addEventListener('close', () => {
@@ -782,6 +786,92 @@
     signOut
   };
   window.onlineClient = client;
+
+  const roomBox = document.createElement('div');
+  roomBox.id = 'room';
+  roomBox.hidden = true;
+  roomBox.innerHTML = `<style>
+#room{position:fixed;inset:0;z-index:40;display:grid;grid-template-columns:1.1fr 1fr;gap:2vmin;padding:2vmin;background:#12447f;color:#fff;font:2.6vmin 'Lilita One',sans-serif;text-shadow:0 2px #08132b}
+#room[hidden],#room [hidden]{display:none!important}#room section{display:flex;flex-direction:column;gap:2vmin;min-height:0}
+#room button,#room select,#room input{font:inherit;color:#fff;background:#1688e8;border:3px solid #08132b;border-radius:10px;padding:1.4vmin;text-shadow:0 2px #08132b}
+#room input{min-width:0;background:#08132b}#room .row{display:flex;gap:1vmin;align-items:center}#room .row>input{flex:1}
+#room .slots{flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:1.5vmin;min-height:0}
+#room .slot{display:flex;flex-direction:column;align-items:center;justify-content:space-between;background:#0b2350;border:3px solid #08132b;border-radius:10px;overflow:hidden;font-size:2.4vmin}
+#room .slot img{width:100%;min-height:0;flex:1;object-fit:contain}#room .slot b{width:100%;text-align:center;padding:1vmin 0;background:#1688e8;font-weight:400}#room .slot b.ok{background:#1fae2b}
+#room .go{background:#ffb51b;font-size:6vmin}#room .log{flex:1;overflow:auto;background:#0b2350;border-radius:10px;padding:1.5vmin;overflow-wrap:anywhere}#room .quit{background:#e0281c;margin-left:auto}
+</style><section><select id="rmode" aria-label="mode"><option value="showdown">showdown</option><option value="brawlball">brawlball</option><option value="heist">heist</option></select><div class="slots"></div><button class="go" id="rready">I'm ready</button></section>
+<section><div class="row">Room code <b id="rcode"></b><button id="rcopy">copy</button><button class="quit" id="rquit">quit</button></div>
+<div class="row" id="rjoinrow"><input id="rjoin" maxlength="4" placeholder="Friend's room code" aria-label="room code"><button id="rjoinbtn">join</button></div>
+<div class="log" aria-live="polite"></div><div class="row"><input id="rmsg" maxlength="120" placeholder="Message" aria-label="message"><button id="rsend">send</button></div></section>`;
+  document.body.append(roomBox);
+  const $r = id => roomBox.querySelector(`#${id}`);
+  let room = null;
+  const brawlerNow = () => window.onlineSelectedBrawler?.() || 'Rusty';
+  const roomMessage = data => {
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
+    else { connect(); say('Connecting… try again in a moment'); }
+  };
+  const log = text => {
+    const line = document.createElement('div');
+    line.textContent = text;
+    roomBox.querySelector('.log').append(line);
+    line.scrollIntoView();
+  };
+  const create = () => roomMessage({ type: 'room_create', brawler: brawlerNow(), mode: document.getElementById('mode')?.textContent });
+  document.addEventListener('click', event => {
+    if (!event.target.closest('button[data-msg="Creating room"]')) return;
+    event.stopPropagation();
+    if (!user) return showAuth('login');
+    create();
+  }, true);
+  document.addEventListener('online:room_state', event => {
+    const next = event.detail.room;
+    if (room?.code !== next.code) {
+      roomBox.querySelector('.log').textContent = '';
+      log(`Room ${next.code}. Send the code to a friend.`);
+    }
+    room = next;
+    roomBox.hidden = false;
+    $r('rcode').textContent = room.code;
+    $r('rmode').value = room.mode;
+    $r('rmode').disabled = room.members[0].id !== String(user.id);
+    $r('rjoinrow').hidden = room.members.length > 1;
+    const slots = roomBox.querySelector('.slots');
+    slots.replaceChildren(...[0, 1, 2].map(i => {
+      const member = room.members[i];
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      if (!member) { slot.append('', '+', ''); return slot; }
+      const image = new Image();
+      image.src = document.querySelector(`[data-open="${member.brawler}"] img`)?.src || '';
+      image.alt = member.brawler;
+      const state = document.createElement('b');
+      state.textContent = member.ready ? 'ready' : 'not ready';
+      state.className = member.ready ? 'ok' : '';
+      slot.append(member.nickname, image, state);
+      return slot;
+    }));
+    $r('rready').textContent = room.members.find(m => m.id === String(user.id))?.ready ? 'not ready' : "I'm ready";
+  });
+  document.addEventListener('online:room_chat', event => log(`${event.detail.nickname}: ${event.detail.text}`));
+  const quit = () => { roomMessage({ type: 'room_leave' }); room = null; roomBox.hidden = true; };
+  $r('rquit').onclick = quit;
+  $r('rready').onclick = () => {
+    const me = room.members.find(m => m.id === String(user.id));
+    roomMessage({ type: 'room_ready', ready: !me.ready, brawler: brawlerNow() });
+  };
+  $r('rmode').onchange = () => roomMessage({ type: 'room_mode', mode: $r('rmode').value });
+  $r('rcopy').onclick = () => navigator.clipboard?.writeText(room.code);
+  $r('rjoinbtn').onclick = () => {
+    const code = $r('rjoin').value.trim().toUpperCase();
+    if (code.length !== 4 || code === room.code) return;
+    roomMessage({ type: 'room_leave' });
+    roomMessage({ type: 'room_join', code, brawler: brawlerNow() });
+    room = null;
+    roomBox.hidden = true;
+  };
+  $r('rsend').onclick = () => { roomMessage({ type: 'room_chat', text: $r('rmsg').value }); $r('rmsg').value = ''; };
+  $r('rmsg').onkeydown = event => { if (event.key === 'Enter') $r('rsend').click(); };
 
   if (token) {
     request('/api/me').then(result => {

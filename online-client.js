@@ -55,9 +55,10 @@
     .friend-row span:last-child{margin-left:auto;color:#a8c6e8;font:12px Arial,sans-serif}
     .stats-card{width:min(720px,96vw)}
     .stats-list{display:grid;gap:7px;max-height:55vh;overflow:auto;text-align:left}
-    .stats-row{display:grid;grid-template-columns:48px 1fr auto;align-items:center;gap:12px;padding:11px 14px;background:#10203f;border:2px solid #08132b;border-radius:10px}
-    .stats-row strong:first-child{color:#ffdf3a}
-    .stats-row span:last-child{color:#a8c6e8}
+    .stats-row{display:grid;grid-template-columns:56px minmax(0,1fr) auto;align-items:center;gap:12px;padding:11px 14px;background:#10203f;border:2px solid #08132b;border-radius:10px}
+    .stats-row .stats-rank{color:#ffdf3a}
+    .stats-row span:nth-child(2){min-width:0;overflow-wrap:anywhere}
+    .stats-row span:last-child{color:#a8c6e8;white-space:nowrap}
     .online-card h2{font-size:38px;margin-bottom:12px}
     .online-card p{margin:8px 0;color:#d4e8ff}
     .online-card input,.online-card button{font:inherit;color:#fff;border:4px solid #08132b;border-radius:10px;padding:12px;background:#17325f}
@@ -134,6 +135,8 @@
     <button class="secondary" data-close-online>Close</button>
   </div>`;
   document.body.append(statsOverlay);
+  let leaderboardPoll = null;
+  let lastLeaderboardRefresh = 0;
   const clubNav = document.querySelector('[data-nav="Band"]');
   if (clubNav?.lastChild?.nodeType === Node.TEXT_NODE) clubNav.lastChild.textContent = 'Club';
 
@@ -336,7 +339,7 @@
       for (const value of entry) {
         const cell = document.createElement(value.heading ? 'strong' : 'span');
         cell.textContent = value.text;
-        if (value.heading) cell.className = 'rank';
+        if (value.heading) cell.className = 'stats-rank';
         row.append(cell);
       }
       list.append(row);
@@ -345,17 +348,38 @@
 
   async function showLeaderboard() {
     showStats('Trophy Leaderboard', [], '');
+    clearInterval(leaderboardPoll);
     try {
-      const { players } = await request('/api/leaderboard');
-      showStats('Trophy Leaderboard', players.map(player => [
-        { text: `#${player.rank}`, heading: true },
-        { text: player.nickname },
-        { text: `🏆 ${player.trophies}` }
-      ]), 'No players on the leaderboard yet.');
+      await refreshLeaderboard();
+      leaderboardPoll = setInterval(() => {
+        if (!statsOverlay.hidden && document.getElementById('online-stats-title').textContent === 'Trophy Leaderboard') {
+          refreshLeaderboard();
+        }
+      }, 60 * 60 * 1000);
     } catch (error) {
       document.getElementById('online-stats-error').textContent = error.message;
     }
   }
+
+  async function refreshLeaderboard() {
+    const { players } = await request('/api/leaderboard');
+    lastLeaderboardRefresh = Date.now();
+    showStats('Trophy Leaderboard', players.map(player => [
+      { text: `#${player.rank}`, heading: true },
+      { text: player.nickname },
+      { text: `🏆 ${player.trophies}` }
+    ]), 'No players on the leaderboard yet.');
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !statsOverlay.hidden &&
+        document.getElementById('online-stats-title').textContent === 'Trophy Leaderboard' &&
+        Date.now() - lastLeaderboardRefresh >= 60 * 60 * 1000) {
+      refreshLeaderboard().catch(error => {
+        document.getElementById('online-stats-error').textContent = error.message;
+      });
+    }
+  });
 
   async function showBattleLog() {
     const localMatches = JSON.parse(localStorage.getItem('project-zero-battlelog') || '[]');
@@ -683,6 +707,7 @@
       statsOverlay.hidden = true;
       clearInterval(clubPoll);
       clearInterval(friendsPoll);
+      clearInterval(leaderboardPoll);
     }
   });
   document.addEventListener('online:club-chat', event => addClubMessage(event.detail));

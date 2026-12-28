@@ -797,15 +797,20 @@
 #room input{min-width:0;background:#08132b}#room .row{display:flex;gap:1vmin;align-items:center}#room .row>input{flex:1}
 #room .slots{flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:1.5vmin;min-height:0}
 #room .slot{display:flex;flex-direction:column;align-items:center;justify-content:space-between;background:#0b2350;border:3px solid #08132b;border-radius:10px;overflow:hidden;font-size:2.4vmin}
-#room .slot img{width:100%;min-height:0;flex:1;object-fit:contain}#room .slot b{width:100%;text-align:center;padding:1vmin 0;background:#1688e8;font-weight:400}#room .slot b.ok{background:#1fae2b}
-#room .go{background:#ffb51b;font-size:6vmin}#room .log{flex:1;overflow:auto;background:#0b2350;border-radius:10px;padding:1.5vmin;overflow-wrap:anywhere}#room .quit{background:#e0281c;margin-left:auto}
-</style><section><select id="rmode" aria-label="mode"><option value="showdown">showdown</option><option value="brawlball">brawlball</option><option value="heist">heist</option></select><div class="slots"></div><button class="go" id="rready">I'm ready</button></section>
+#room .slot img{width:100%;height:0;min-height:0;flex:1 1 0;object-fit:contain;padding:1vmin;box-sizing:border-box}#room .slot b{width:100%;text-align:center;padding:1vmin 0;background:#1688e8;font-weight:400}#room .slot b.ok{background:#1fae2b}
+#room .modes button{flex:1;background:#24375f}#room .modes button.on{background:#ffb51b}#room .modes button:disabled:not(.on){opacity:.5}
+#room .picks{flex-wrap:wrap}#room .picks button{flex:1;min-width:20%;padding:.8vmin}#room .picks button.on{background:#1fae2b}
+#room .go{flex:none;background:#ffb51b;font-size:6vmin}#room .log{flex:1;overflow:auto;background:#0b2350;border-radius:10px;padding:1.5vmin;overflow-wrap:anywhere}#room section+section{padding-bottom:44px}#room .quit{background:#e0281c;margin-left:auto}
+</style><section><div class="row modes"><button data-mode="showdown">showdown</button><button data-mode="brawlball">brawlball</button><button data-mode="heist">heist</button></div><div id="rhint">Only the room host can change the mode</div><div class="slots"></div><div class="row picks" aria-label="choose brawler"></div><button class="go" id="rready">I'm ready</button></section>
 <section><div class="row">Room code <b id="rcode"></b><button id="rcopy">copy</button><button class="quit" id="rquit">quit</button></div>
 <div class="row" id="rjoinrow"><input id="rjoin" maxlength="4" placeholder="Friend's room code" aria-label="room code"><button id="rjoinbtn">join</button></div>
 <div class="log" aria-live="polite"></div><div class="row"><input id="rmsg" maxlength="120" placeholder="Message" aria-label="message"><button id="rsend">send</button></div></section>`;
   document.body.append(roomBox);
   const $r = id => roomBox.querySelector(`#${id}`);
   let room = null;
+  let cache;
+  // full-body renders: the brawler grid images are zoomed in and cut off
+  const portraits = () => cache ||= Object.fromEntries(['Rusty', 'Dotty', 'Blaze', 'Aegis', 'Mistral', 'Volta', 'Thorn'].map(n => [n, window.sprite(n, 0)]));
   const brawlerNow = () => window.onlineSelectedBrawler?.() || 'Rusty';
   const roomMessage = data => {
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
@@ -833,8 +838,25 @@
     room = next;
     roomBox.hidden = false;
     $r('rcode').textContent = room.code;
-    $r('rmode').value = room.mode;
-    $r('rmode').disabled = room.members[0].id !== String(user.id);
+    const host = room.members[0].id === String(user.id);
+    for (const button of roomBox.querySelectorAll('[data-mode]')) {
+      button.classList.toggle('on', button.dataset.mode === room.mode);
+      button.disabled = !host;
+    }
+    $r('rhint').hidden = host;
+    const mine = room.members.find(m => m.id === String(user.id))?.brawler;
+    roomBox.querySelector('.picks').replaceChildren(...Object.keys(portraits()).map(name => {
+      const button = document.createElement('button');
+      const open = window.brawlerUnlocked(name);
+      button.textContent = open ? name : `🔒 ${name}`;
+      button.disabled = !open;
+      button.className = name === mine ? 'on' : '';
+      button.onclick = () => {
+        pick = `${name}0`;
+        roomMessage({ type: 'room_ready', ready: false, brawler: name });
+      };
+      return button;
+    }));
     $r('rjoinrow').hidden = room.members.length > 1;
     const slots = roomBox.querySelector('.slots');
     slots.replaceChildren(...[0, 1, 2].map(i => {
@@ -843,7 +865,7 @@
       slot.className = 'slot';
       if (!member) { slot.append('', '+', ''); return slot; }
       const image = new Image();
-      image.src = document.querySelector(`[data-open="${member.brawler}"] img`)?.src || '';
+      image.src = portraits()[member.brawler] || '';
       image.alt = member.brawler;
       const state = document.createElement('b');
       state.textContent = member.ready ? 'ready' : 'not ready';
@@ -860,7 +882,7 @@
     const me = room.members.find(m => m.id === String(user.id));
     roomMessage({ type: 'room_ready', ready: !me.ready, brawler: brawlerNow() });
   };
-  $r('rmode').onchange = () => roomMessage({ type: 'room_mode', mode: $r('rmode').value });
+  for (const button of roomBox.querySelectorAll('[data-mode]')) button.onclick = () => roomMessage({ type: 'room_mode', mode: button.dataset.mode });
   $r('rcopy').onclick = () => navigator.clipboard?.writeText(room.code);
   $r('rjoinbtn').onclick = () => {
     const code = $r('rjoin').value.trim().toUpperCase();

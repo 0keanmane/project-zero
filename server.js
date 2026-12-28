@@ -88,7 +88,7 @@ function cleanProgress(value) {
   }
   const result = {};
   const boundedInteger = (v, max) => Number.isSafeInteger(v) && v >= 0 ? Math.min(v, max) : 0;
-  for (const key of ['tr', 'coins', 'gems', 'xp', 'tokens', 'pp']) {
+  for (const key of ['tr', 'coins', 'gems', 'xp', 'tokens', 'pp', 'keys', 'starKeys']) {
     result[key] = boundedInteger(value[key], 1_000_000_000);
   }
   for (const key of ['tb', 'claimed', 'own', 'got', 'levels']) {
@@ -101,7 +101,7 @@ function cleanProgress(value) {
       Object.entries(source).slice(0, 100).map(([name, v]) => [
         cleanText(name, 32),
         key === 'tb' ? boundedInteger(v, 1_000_000)
-          : key === 'levels' ? Math.min(10, Math.max(1, boundedInteger(v, 10)))
+          : key === 'levels' ? Math.min(9, Math.max(1, boundedInteger(v, 9)))
             : Boolean(v)
       ]).filter(([name]) => name)
     );
@@ -431,7 +431,7 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
     if (req.method === 'POST' && path === '/api/battles') {
       const body = await readJson(req);
       const modes = ['showdown', 'brawlball', 'heist'];
-      const brawlers = ['Rusty', 'Dotty', 'Blaze', 'Aegis', 'Mistral'];
+      const brawlers = ['Rusty', 'Dotty', 'Blaze', 'Aegis', 'Mistral', 'Volta', 'Thorn'];
       const mode = modes.includes(body.mode) ? body.mode : null;
       const brawler = brawlers.includes(body.brawler) ? body.brawler : null;
       const result = cleanText(body.result, 24);
@@ -655,7 +655,7 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
           return write(socket, { type: 'error', message: 'You are already queued or in a match' });
         }
         const mode = ['showdown', 'brawlball', 'heist'].includes(message.mode) ? message.mode : 'showdown';
-        const brawler = ['Rusty', 'Dotty', 'Blaze', 'Aegis', 'Mistral'].includes(message.brawler)
+        const brawler = ['Rusty', 'Dotty', 'Blaze', 'Aegis', 'Mistral', 'Volta', 'Thorn'].includes(message.brawler)
           ? message.brawler
           : 'Rusty';
         queue.push({ id: String(user.id), nickname: user.nickname, mode, brawler });
@@ -697,10 +697,10 @@ function createApplication({ pool, staticRoot = ROOT, queueDelayMs = QUEUE_DELAY
         const x = Number(state.x), y = Number(state.y), hp = Number(state.hp);
         if (![x, y, hp].every(Number.isFinite)) return;
         const member = match.players.find(player => String(player.id) === String(user.id));
-        const baseHealth = { Rusty: 5200, Dotty: 3600, Blaze: 4400, Aegis: 6800, Mistral: 4000 }[member?.brawler] || 5200;
-        const level = Math.max(1, Math.min(10, Math.floor(Number(state.level) || 1)));
+        const baseHealth = { Rusty: 5200, Dotty: 3600, Blaze: 4400, Aegis: 6800, Mistral: 4000, Volta: 4200, Thorn: 5800 }[member?.brawler] || 5200;
+        const level = Math.max(1, Math.min(9, Math.floor(Number(state.level) || 1)));
         const cubes = Math.max(0, Math.min(100, Number(state.cubes) || 0));
-        const max = Math.min(100_000, baseHealth * (1 + (level - 1) * 0.05) + 400 * cubes);
+        const max = Math.min(100_000, Math.round(baseHealth * (1 + (level - 1) * 0.05) + 400 * cubes));
         const safeState = {
           userId: String(user.id),
           x: Math.max(20, Math.min(2860, x)),

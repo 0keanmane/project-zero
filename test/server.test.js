@@ -265,7 +265,7 @@ test('accounts, persistent profile/progress, clubs, and 30-second matchmaking wo
     body: JSON.stringify({ progress: { tr: 12, xp: 38, pp: 73, levels: { Rusty: 4 }, tb: { Rusty: 12 } } })
   });
   assert.deepEqual((await response.json()).progress, {
-    tr: 12, coins: 0, gems: 0, xp: 38, tokens: 0, pp: 73,
+    tr: 12, coins: 0, gems: 0, xp: 38, tokens: 0, pp: 73, keys: 0, starKeys: 0,
     tb: { Rusty: 12 }, claimed: {}, own: {}, got: {}, levels: { Rusty: 4 }
   });
   const rankedPlayers = await fetch(`${base}/api/leaderboard`).then(result => result.json());
@@ -363,6 +363,6 @@ test('accounts, persistent profile/progress, clubs, and 30-second matchmaking wo
   }));
   const syncedState = await remoteState;
   assert.equal(syncedState.state.x, 900);
-  assert.equal(syncedState.state.level, 10);
-  assert.equal(syncedState.state.max, 7940);
+  assert.equal(syncedState.state.level, 9);
+  assert.equal(syncedState.state.max, 7680);
 });

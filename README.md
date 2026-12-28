@@ -28,8 +28,8 @@ Open `http://localhost:4173`. The server creates the required tables on startup.
 - The public trophy leaderboard ranks saved player accounts; signed-in players can review their latest 20 saved matches.
 - Accounts save brawler trophies, Trophy Road rewards, coins, Power Points, levels, and other game progress.
 - Friends can be added by 8-character code; clubs support invite codes, rosters, online status, and chat.
-- Trophy Road unlocks brawlers; character upgrades use coins and Power Points, and Brawl Boxes award coins or Power Points with a 5% chance of 5 gems.
-- The brawler roster includes Rusty, Dotty, Blaze, Aegis, and Mistral; online movement updates are smoothed on each player's screen.
+- Trophy Road unlocks brawlers; character upgrades use coins and Power Points, and the Battle Box (100 keys) and Star Box (10 star keys) award coins, Power Points or (5%) 10 gems; max level is 9.
+- The brawler roster includes Rusty, Dotty, Blaze, Aegis, Mistral, plus Volta and Thorn (Star Box only, 5% each); online movement updates are smoothed on each player's screen.
 
 This is an online MVP: clients simulate combat locally and relay their state, so match outcomes are not yet authoritative or cheat-resistant.
 

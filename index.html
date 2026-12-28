@@ -261,7 +261,7 @@ if(p.n=='Rusty')for(let i=-2;i<3;i++)bullet(p,a+i*.11);else if(p.n=='Blaze')for(
 fx({k:'flash',x:p.x+Math.cos(a)*48,y:p.y-30+Math.sin(a)*48,a,life:.12})}
 function ult(p,a){if(G.ball&&G.ball.o==p){if(G.online&&p==G.me)window.onlineClient?.sendAction('kick',a);return kick(p,a,1250)}if(p.sup<1||p.dash>0)return;if(G.online&&p==G.me)window.onlineClient?.sendAction('super',a);if(p==G.me)sfx('ult');p.sup=0;face(p,a);
 if(p.n=='Rusty'){for(let i=-4;i<5;i++)bullet(p,a+i*.085,{sup:true,max:HERO.Rusty.range*T*.9,speed:1550});fx({k:'ring',x:p.x,y:p.y,r:150})}
-else{p.dash=.5;p.dx=-Math.cos(a);p.dy=-Math.sin(a);for(const [x,y] of [[-55,0],[55,0],[0,-55],[0,55]])G.M.push({o:p,x:p.x+x,y:p.y+y,t:.8})}}
+else{p.dash=.5;p.dx=-Math.cos(a);p.dy=-Math.sin(a);const burst=p.n=='Dotty'?{radius:135,damage:1050}:{radius:100,damage:700};for(const [x,y] of [[-55,0],[55,0],[0,-55],[0,55]])G.M.push({o:p,x:p.x+x,y:p.y+y,t:.8,...burst})}}
 function hurt(o,q,dmg,sup){dmg*=1+((o.level||1)-1)*.05;if(o.bot)dmg*=q.bot?.8:1.2;q.hp-=dmg;q.hit=0;if(q==G.me)sfx('hurt');else if(o==G.me)sfx('hit');if(!sup)o.sup=Math.min(1,o.sup+dmg/2800);fx({k:'num',x:q.x+Math.random()*30-15,y:q.y-90,v:Math.round(dmg),col:o==G.me?'#fff':'#ff8a8a',life:.7})}
 function smash(x,y){const cx=C(x),cy=C(y);if(G.gol&&(cx<4||cx>27||cy<8||cy>23))return;if(MAP[cy]&&(MAP[cy][cx]=='w'||MAP[cy][cx]=='b')){MAP[cy][cx]='';for(let i=0;i<6;i++)fx({k:'bit',x:(cx+.5)*T,y:(cy+.5)*T,a:i*1.05,life:.4})}}
 function move(p,dx,dy,dt){const l=Math.hypot(dx,dy);p.vx=p.vy=0;if(!l||p.dash>0)return;if(Math.abs(dx)>.2&&p.fire>.4)p.face=dx<0?-1:1;p.walk+=dt*13;p.moved=true;const v=310/Math.max(1,l),r=29,free=(x,y)=>[[-r,-r],[r,-r],[-r,r],[r,r]].every(([a,b])=>!blocked(C(x+a),C(y+b)));
@@ -292,7 +292,7 @@ if(p.aim<=0){const lead=dist(p,target)/900;shoot(p,Math.atan2(target.y+(target.v
 const drop=(x,y,n)=>{for(let i=0;i<n;i++)G.Q.push({x:x+(n>1?Math.cos(i*6.28/n)*30:0),y:y+(n>1?Math.sin(i*6.28/n)*30:0)})};
 function update(dt){G.t+=dt;G.z=G.gol||G.t<30?0:Math.min(N/2,1+Math.floor((G.t-30)/7));
 for(const e of G.F)e.t+=dt;G.F=G.F.filter(e=>e.t<e.life);
-for(const m of G.M){m.t-=dt;if(m.t>0)continue;fx({k:'ring',x:m.x,y:m.y,r:100});for(const q of G.P)if(q!=m.o&&(!G.gol||q.team!=m.o.team)&&dist(q,m)<100)hurt(m.o,q,700*(1+.1*m.o.cubes),true);for(const [x,y] of [[0,0],[60,0],[-60,0],[0,60],[0,-60]])smash(m.x+x,m.y+y)}G.M=G.M.filter(m=>m.t>0);
+for(const m of G.M){m.t-=dt;if(m.t>0)continue;const radius=m.radius||100;fx({k:'ring',x:m.x,y:m.y,r:radius});for(const q of G.P)if(q!=m.o&&(!G.gol||q.team!=m.o.team)&&dist(q,m)<radius)hurt(m.o,q,(m.damage||700)*(1+.1*m.o.cubes),true);for(const [x,y] of [[0,0],[60,0],[-60,0],[0,60],[0,-60]])smash(m.x+x,m.y+y)}G.M=G.M.filter(m=>m.t>0);
 for(const p of G.P){p.cd-=dt;p.fire+=dt;p.moved=false;if(p.dash>0){const s=p.dash;p.dash=0;move(p,p.dx,p.dy,dt*2);p.dash=s-dt}p.hit+=dt;p.ammo=Math.min(3,p.ammo+dt/HERO[p.n].reload);if(p.hit>3)p.hp=Math.min(p.max,p.hp+p.max*.13*dt);
 if(gas(p.x,p.y)){p.hp-=1000*dt;p.hit=0}
 if(p.remote)continue;else if(p.bot)brain(p,dt);else{const j=pads.move,k=(a,b)=>keys[a]||keys[b]?1:0;move(p,j?(j.x-j.sx)/60:k('KeyD','ArrowRight')-k('KeyA','ArrowLeft'),j?(j.y-j.sy)/60:k('KeyS','ArrowDown')-k('KeyW','ArrowUp'),dt)}}

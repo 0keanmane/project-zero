@@ -66,7 +66,7 @@ button{box-shadow:inset 0 3px #ffffff38,inset 0 -6px #00000038}.nav,.mode,.tab,.
 #rback,#rhome{position:absolute;top:24px;height:72px;width:120px}#rback{left:24px}#rhome{right:24px}#total{display:inline-flex;align-items:center;gap:22px;margin-top:14px;background:#08132b;border-radius:40px;padding:8px 30px}#total b{font-weight:400;font-size:36px;color:#ffc61a}#total span{color:#a9cdf5}
 #scroll{position:absolute;left:0;right:0;bottom:0;height:650px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}#track{position:relative;width:4400px;height:100%}
 .bar0{position:absolute;left:0;top:545px;width:100%;height:28px;background:#08132b;padding:5px 0}.bar0 i{display:block;height:100%;width:0;border-radius:0 9px 9px 0;background:linear-gradient(#ffe066 45%,#f5a300 55%)}
-.node{position:absolute;top:0;width:0}.node .card{position:absolute;left:-155px;top:30px;width:310px;height:450px;border:5px solid #08132b;border-radius:18px;background:linear-gradient(#2c6fc4,#173d7d);box-shadow:0 12px #0005;padding:0 18px}
+.node{position:absolute;top:0;width:0}.node.box{overflow:visible;background:none;margin:0;padding:0;border:0;box-shadow:none}.node .card{position:absolute;left:-155px;top:30px;width:310px;height:450px;border:5px solid #08132b;border-radius:18px;background:linear-gradient(#2c6fc4,#173d7d);box-shadow:0 12px #0005;padding:0 18px}
 .card small{display:block;margin:0 -18px;background:#08132b88;padding:10px;font-size:22px;color:#a9cdf5;border-radius:12px 12px 0 0}.gl{height:230px;font-size:140px;line-height:220px}.card img{display:block;width:310px;height:230px;object-fit:contain;margin:0 -23px}.card h3{font:inherit;font-size:38px;margin-bottom:14px}
 .card button{width:100%;height:70px;border-radius:12px;background:#24375f}.node button:disabled{opacity:1;filter:none}.node.ready .card{border-color:#ffc61a;box-shadow:0 0 30px #ffc61a99}.node.ready button{background:#1fae2b}.node.done button{background:#0d5c3a}.node.dotty .card{background:linear-gradient(#8a3fd1,#3d1873)}
 .pin{position:absolute;left:-22px;top:537px;width:44px;height:44px;border-radius:50%;background:#24375f;border:6px solid #08132b}.node.ready .pin,.node.done .pin{background:#ffc61a}.node .pin::before{content:"";position:absolute;left:13px;top:-58px;width:6px;height:52px;background:#08132b}.num{position:absolute;left:-80px;width:160px;top:592px;font-size:30px}
@@ -207,8 +207,8 @@ const res=document.querySelectorAll('.res'),trBtn=document.querySelector('[data-
 const unlocks={Dotty:{trophies:100,key:'dotty'},Blaze:{trophies:200,key:'blaze'},Aegis:{trophies:350,key:'aegis'},Mistral:{trophies:550,key:'mistral'}};
 function syncBrawlerRewards(){for(const [name,gate] of Object.entries(unlocks)){if(own[name]||claimed[gate.key]){own[name]=true;claimed[gate.key]=true}}}
 syncBrawlerRewards();
-function brawlerUnlocked(n){return n=='Rusty'||!!claimed[unlocks[n]?.key]||!!own[n]}
-function ui(){tr=Math.max(tr,totalTrophies());res[1].textContent=coins;res[2].textContent=gems;trBtn.lastChild.textContent='trophies: '+tr;
+function brawlerUnlocked(n){const gate=unlocks[n];return n=='Rusty'||!!gate&&tr>=gate.trophies&&!!(claimed[gate.key]||own[n])}
+function ui(){tr=Math.max(tr,totalTrophies());if(pick&&!brawlerUnlocked(pick.slice(0,-1)))pick='Rusty0';res[1].textContent=coins;res[2].textContent=gems;trBtn.lastChild.textContent='trophies: '+tr;
 for(const n in D){const c=document.querySelector(`[data-open="${n}"]`);if(!c)continue;const gate=unlocks[n],locked=gate&&!brawlerUnlocked(n),rank=1+Math.floor((tb[n]||0)/40);c.classList.toggle('lock',locked);c.querySelector('.rk b').textContent=`rank ${rank}`;c.querySelector('.rk>span').textContent=locked?`🔒 ${gate.trophies}`:'🏆 '+(tb[n]||0);c.querySelector('.nm span:last-child').textContent=`level ${levels[n]||1}`}
 if(cur)document.querySelector('.tro').textContent='🏆 '+(tb[cur]||0);$('br').querySelector('h1 span').textContent=`${1+Object.keys(unlocks).filter(n=>brawlerUnlocked(n)).length}/${Object.keys(D).length}`}
 function sprite(n,v){const m=V[n][v],y=m.rotation.y;m.rotation.y=0;const sh=m.children[m.children.length-1];sh.visible=false;sc.add(m);ren.render(sc,cam);const u=$('c3').toDataURL();sc.remove(m);sh.visible=true;m.rotation.y=y;return u}
@@ -410,7 +410,7 @@ try{mute=localStorage.getItem('lobby-mute')=='1'}catch(e){}
 const sndText=()=>$('snd').textContent='Sound: '+(mute?'OFF':'ON');sndText();
 $('snd').onclick=()=>{mute=!mute;try{localStorage.setItem('lobby-mute',mute?'1':'0')}catch(e){}sndText();sfx('click')};$('cfgx').onclick=()=>$('cfg').hidden=true;
 addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.msg=='Settings'){e.stopPropagation();$('cfg').hidden=false}sfx('click')},true);
-window.onlineSelectedBrawler=()=>pick.slice(0,-1);
+window.onlineSelectedBrawler=()=>{const selected=pick.slice(0,-1);return brawlerUnlocked(selected)?selected:'Rusty'};
 document.addEventListener('online:match',e=>{const match=e.detail;if(match.mode==='heist')startHeist(match);else if(match.mode==='brawlball')startGol(match);else start(match)});
 document.addEventListener('online:player_state',e=>{if(!G?.online)return;const state=e.detail.state,p=G.all?.find(player=>player.userId===state.userId)||G.P.find(player=>player.userId===state.userId);if(!p)return;p.remoteTarget={x:state.x,y:state.y};Object.assign(p,{...state,x:p.x,y:p.y});if(G.gol&&state.hp>0&&!G.P.includes(p)){G.dead=G.dead.filter(entry=>entry.p!==p);G.P.push(p)}});
 document.addEventListener('online:player_action',e=>{if(!G?.online)return;const {userId,action,angle}=e.detail,p=G.P.find(player=>player.userId===userId);if(p){if(action==='shoot')shoot(p,angle);else if(action==='super')ult(p,angle);else if(action==='kick')kick(p,angle,850)}});
